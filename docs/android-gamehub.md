@@ -28,8 +28,8 @@ import your own dump and recompile the game once on a PC.
 - Your own game dump: Pokémon Legends: Arceus **1.1.1** (base `.nsp`/`.xci` plus the 1.1.1 update, or a dump that already
   contains it) and the `prod.keys` from your console.
 
-Tested on a RedMagic tablet (Snapdragon 8 Elite, Adreno 830): about 30 fps in the open world at 1280x800, game speed
-0.95-1.0x.
+Tested on a RedMagic tablet (Adreno 840, 16 GB RAM): mostly 30 fps at 1280x800, 25-28 in scenes with many characters,
+with short dips while new shaders compile.
 
 ## Setup
 
@@ -41,7 +41,7 @@ On the PC:
 1. Unzip `Ceus-windows-arm64.zip`.
 2. Put your dump and `prod.keys` into a folder named `gamefiles` inside it (next to `PC-Setup.bat`).
 3. Double-click **`PC-Setup.bat`**. It imports the game into `extracted\` and compiles the game code for ARM64
-   (`extracted\ceusgame.dll`). About 10–15 minutes on a 16-thread PC, once.
+   (`extracted\ceusgame.dll`). About 20–25 minutes on a 16-thread PC, once.
 4. Copy the whole `Ceus` folder to the device, e.g. to `Documents/Ceus` in internal storage. The
    `gamefiles` folder can stay behind.
 
@@ -51,7 +51,8 @@ On the device:
 6. In the new entry's settings (**More → PC Engine**): compatibility layer **proton11.0-arm64x**, the default FEX
    preset, a Turnip GPU driver, and the resolution of your screen (e.g. 1280x800 on a 16:10 tablet). The first three are
    GameHub's defaults.
-7. Start it: the game boots right away (there is no start screen). A controller connected to the device works as in GameHub.
+7. Start it: the game boots right away (there is no start screen). The **first start** prepares the
+   shaders for about 5 minutes; the percentage on screen can stand still meanwhile. Later starts take seconds.
 
 ## Notes
 
