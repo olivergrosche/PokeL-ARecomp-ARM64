@@ -489,7 +489,13 @@ static void log_to_file_without_console(void) {
     const char *inherited = getenv("CEUS_LOG_FILE");
     bool fresh = !inherited || !*inherited;
     HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
-    if (fresh && !getenv("DITTOBYTE_LAUNCHER") && err && err != INVALID_HANDLE_VALUE && GetFileType(err) != FILE_TYPE_UNKNOWN) return;
+    bool nowhere = false;
+#if defined(__aarch64__)
+    // GameHub (Wine on Android) hands over the null device: a character device that is no console. Nobody reads that.
+    DWORD con;
+    nowhere = err && err != INVALID_HANDLE_VALUE && GetFileType(err) == FILE_TYPE_CHAR && !GetConsoleMode(err, &con);
+#endif
+    if (fresh && !nowhere && !getenv("DITTOBYTE_LAUNCHER") && err && err != INVALID_HANDLE_VALUE && GetFileType(err) != FILE_TYPE_UNKNOWN) return;
     char dir[MAX_PATH];
     const char *data = getenv("CEUS_DATA");
     if (data && *data) {

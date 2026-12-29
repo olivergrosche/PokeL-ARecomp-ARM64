@@ -58,7 +58,7 @@ On the device:
 - Settings are the same as on PC (F1 menu, or Minus+Plus on a controller). The first start uses fullscreen, 30 fps and
   1x resolution.
 - Saves are in `save/` next to the exe; a PC save (`save/save_0`) can be copied over.
-- Logs: `logs/play.log` next to the exe.
+- Logs: `logs/Ceus.log` next to the exe (the last five runs: `logs/Ceus-<date>.log`).
 - **Coming from PokeL-ARecomp (v0.26.7-arm64.1):** run the new `PC-Setup.bat` (the game code has to be built again), then
   copy your old `save` folder and `larecomp.ini` next to `Ceus.exe`: both are taken over.
 - The helper programs (`ceusgen`, `ceusprompts`, `ceusimport`) are the x64 ones; `PC-Setup` runs them on the PC. Only the
