@@ -2,7 +2,7 @@
 # (Link is warped to the dungeon's entrance (ENTRANCE overrides), then placed at the doorway: a cell's centre can be a pit)
 # Walk every mismatched doorway of a generated-dungeon seed (rando/<seed>/door_jumps.tsv) and check Link ends up in
 # the room it leads to: tools/doorjump_test.sh <seed> [first] [count]. One game run per doorway (warp into the
-# cell, LARECOMP_DOORJUMP_TEST starts after the dungeon title card (Link is held while it shows: jumps undone), puts Link 1.2 inside the doorway and pushes the stick outward). Fresh scratch saves only.
+# cell, CEUS_DOORJUMP_TEST starts after the dungeon title card (Link is held while it shows: jumps undone), puts Link 1.2 inside the doorway and pushes the stick outward). Fresh scratch saves only.
 # Same-side doorways (dungeon_gen.chaos_pairs: every doorway on one wall of a single-screen room leads to the same
 # place) are checked first, without the game: a wall whose doorways lead to different rooms is a GROUP FAIL.
 # DJ_GROUPS=1: walk only those walls' doorways.
@@ -104,10 +104,10 @@ while IFS=$'\t' read -r level cell side slot expect fl; do
     [ $n -ge $((FIRST + COUNT)) ] && break
     case $level in Lv02*|Lv10*) ent=08C;; Lv03*) ent=08B;; Lv05*) ent=08H;; *) ent=08D;; esac  # dungeon_gen ENTRANCES
     tools/fresh_save.sh "djtest_$JOB" >/dev/null 2>&1  # (per seed: suites of different seeds run in parallel)
-    LARECOMP_DOORJUMP_TEST="3100:$cell:$side:$slot:$fl" LARECOMP_CHEATS=hearts LARECOMP_RANDO_SEED=$SEED \
-    LARECOMP_SAVE_DIR="build/djtest_$JOB" LARECOMP_WINDOW=640x360 SHOT_ID="dj_$JOB" \
-    LARECOMP_INPUT="400:A:6,520:A:6,900:ZL:8,900:ZR:8,1300:A:6,1600:A:6,1900:A:6,2200:A:6" \
-    LARECOMP_WARP_AT="2700:$level:${level}_${ENTRANCE:-$ent}" tools/shot.sh 4000 600 </dev/null 2>/dev/null
+    CEUS_DOORJUMP_TEST="3100:$cell:$side:$slot:$fl" CEUS_CHEATS=hearts CEUS_RANDO_SEED=$SEED \
+    CEUS_SAVE_DIR="build/djtest_$JOB" CEUS_WINDOW=640x360 SHOT_ID="dj_$JOB" \
+    CEUS_INPUT="400:A:6,520:A:6,900:ZL:8,900:ZR:8,1300:A:6,1600:A:6,1900:A:6,2200:A:6" \
+    CEUS_WARP_AT="2700:$level:${level}_${ENTRANCE:-$ent}" tools/shot.sh 4000 600 </dev/null 2>/dev/null
     cp "build/window_dj_$JOB.png" "$SHOTS/${level:2:2}-$cell$side$slot.png"
     res=$(grep '\[doorjump-test\].*->' "build/run_shot_dj_$JOB.log" | tail -1)
     [ -z "$res" ] && res="[doorjump-test] $cell $side -> no result (crash? $(grep -c '\*\*\* signal' "build/run_shot_dj_$JOB.log") signals)"

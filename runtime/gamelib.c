@@ -21,7 +21,7 @@ static char g_error[256];
 
 bool gamelib_old_cpu(void) {
 #if defined(__x86_64__)
-    const char *e = getenv("LARECOMP_OLD_CPU");  // (testing it on a newer CPU)
+    const char *e = getenv("CEUS_OLD_CPU");  // (testing it on a newer CPU)
     if (e && *e == '1') return true;
     __builtin_cpu_init();
     return !(__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("bmi2"));
@@ -32,6 +32,19 @@ bool gamelib_old_cpu(void) {
 
 // The library's id file (<library>.id, written next to it by the build): its id (gamelib_full_id), read without
 // loading it, plus extracted/recomp_state.ini to lock the compiled state to the Recomp version + PC hardware.
+// The id the game code library must have: gamelib_full_id (GAMELIB_ID-<build ID>), plus the set of code cheats built
+// into it (runtime/ceus_cheats.c: "-c<hash>", nothing without them - so the id of a build without cheats is unchanged).
+// A changed cheat set no longer matches, and Dittobyte Launcher rebuilds the game code with it.
+void ceus_cheats_id_suffix(char *out, size_t n);
+bool gamelib_want_id(const char *game_dir, char *out, size_t size) {
+    if (!gamelib_full_id(game_dir, out, size)) return false;
+    char suf[32];
+    ceus_cheats_id_suffix(suf, sizeof suf);
+    size_t l = strlen(out);
+    if (suf[0] && l + strlen(suf) < size) memcpy(out + l, suf, strlen(suf) + 1);
+    return true;
+}
+
 static void write_recomp_state(const char *game_dir, const char *want) {
     if (!game_dir || !*game_dir || !want || !*want) return;
     char spath[1100];
@@ -47,7 +60,7 @@ static void write_recomp_state(const char *game_dir, const char *want) {
 
 static bool state_matches(const char *game_dir, const char *want) {
     if (!game_dir || !*game_dir) return true;
-    const char *portable = getenv("LARECOMP_PORTABLE_STATE");
+    const char *portable = getenv("CEUS_PORTABLE_STATE");
     if (portable && atoi(portable) != 0) return true;
     char spath[1100];
     snprintf(spath, sizeof spath, "%s/recomp_state.ini", game_dir);
@@ -95,7 +108,7 @@ static bool exists(const char *p) {
 // The places to look, in order (gamelib.h). Returns how many were filled.
 static int candidates(const char *game_dir, char out[3][1100]) {
     int n = 0;
-    const char *env = getenv("LARECOMP_GAME_LIB");
+    const char *env = getenv("CEUS_GAME_LIB");
     if (env && *env) snprintf(out[n++], 1100, "%s", env);
     char exe_side[1024];
     if (rt_resource(GAMELIB_NAME, NULL, exe_side, sizeof exe_side) && exists(exe_side))
@@ -107,7 +120,7 @@ static int candidates(const char *game_dir, char out[3][1100]) {
 bool gamelib_present(const char *game_dir) {
     if (g_tables) return true;
     char want[GAMELIB_FULL_ID_SIZE];
-    if (!game_dir || !gamelib_full_id(game_dir, want, sizeof want)) return false;
+    if (!game_dir || !gamelib_want_id(game_dir, want, sizeof want)) return false;
     char c[3][1100];
     int n = candidates(game_dir, c);
     for (int i = 0; i < n; i++)
@@ -125,25 +138,31 @@ static const GameLibTables *open_lib(const char *path, const char *want) {
         if (last_slash) {
             *last_slash = '\0';
             SetDllDirectoryA(exe_dir);
-            // Ensure lasrecomp.exe exists as a companion alias so lasgame.dll's import binds
-            char lasrecomp_path[MAX_PATH];
-            snprintf(lasrecomp_path, sizeof lasrecomp_path, "%s\\lasrecomp.exe", exe_dir);
-            char self_path[MAX_PATH];
-            GetModuleFileNameA(NULL, self_path, sizeof self_path);
-            if (GetFileAttributesA(lasrecomp_path) == INVALID_FILE_ATTRIBUTES) {
-                if (!CreateHardLinkA(lasrecomp_path, self_path, NULL)) {
-                    CopyFileA(self_path, lasrecomp_path, FALSE);
-                }
-            }
         }
     }
-    // If running under a renamed binary (e.g. PokeL-ARecomp.exe), load lasrecomp.exe so its exported symbols are in the PEB module list
-    if (!GetModuleHandleA("lasrecomp.exe")) {
-        LoadLibraryA("lasrecomp.exe");
-    }
+    // A full path: with LOAD_WITH_ALTERED_SEARCH_PATH a relative one is undefined, and Windows took "extracted\..."
+    // from the program's folder instead of the data folder (the launcher's data root, with an older extracted/ next to
+    // the program: the other copy was loaded and refused as another version).
+    char full[MAX_PATH];
+    DWORD fl = GetFullPathNameA(path, sizeof full, full, NULL);
+    if (fl > 0 && fl < sizeof full) path = full;
     HMODULE h = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!h) h = LoadLibraryA(path);
-    if (!h) { snprintf(g_error, sizeof g_error, "can't load %s (error %lu)", path, GetLastError()); return NULL; }
+    if (!h) {
+        DWORD err = GetLastError();
+        // 193 (ERROR_BAD_EXE_FORMAT): the file isn't a whole DLL - a compile cut short, a full disk, an antivirus that
+        // emptied it (issue #56: every start ended here). Its .id goes, so the start screen compiles the game code again
+        // instead of trying the same damaged file each time.
+        if (err == ERROR_BAD_EXE_FORMAT) {
+            char idp[MAX_PATH + 8];
+            snprintf(idp, sizeof idp, "%s.id", path);
+            DeleteFileA(idp);
+            snprintf(g_error, sizeof g_error, "%s is damaged (Windows error 193): the game code will be compiled again "
+                     "on the next start (if it happens again, add the Ceus folder to your antivirus exclusions "
+                     "and check the free disk space)", path);
+        } else snprintf(g_error, sizeof g_error, "can't load %s (error %lu)", path, err);
+        return NULL;
+    }
     GameLibEntry entry = (GameLibEntry)(void *)GetProcAddress(h, GAMELIB_ENTRY);
 #else
     void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
@@ -163,19 +182,19 @@ bool gamelib_load(const char *game_dir, char *why, size_t why_size) {
     static bool tried;
     if (!tried) {
         tried = true;
-        snprintf(g_error, sizeof g_error, "the game code hasn't been built: set up the game files on the start screen");
+        snprintf(g_error, sizeof g_error, "the game code hasn't been built: set up the game files in Dittobyte Launcher");
         char want[GAMELIB_FULL_ID_SIZE] = "";
-        if (!game_dir || !gamelib_full_id(game_dir, want, sizeof want)) {
+        if (!game_dir || !gamelib_want_id(game_dir, want, sizeof want)) {
             snprintf(g_error, sizeof g_error, "the game files' exefs/main is missing or unreadable");
             if (why) snprintf(why, why_size, "%s", g_error);
             return false;
         }
         char c[3][1100];
         int n = candidates(game_dir, c);
-        const char *env = getenv("LARECOMP_GAME_LIB");
+        const char *env = getenv("CEUS_GAME_LIB");
         for (int i = 0; i < n && !g_tables; i++) {
             if (!exists(c[i])) continue;
-            bool given = i == 0 && env && *env;  // LARECOMP_GAME_LIB: loaded as given, the library's own id decides
+            bool given = i == 0 && env && *env;  // CEUS_GAME_LIB: loaded as given, the library's own id decides
             if (!given && (!id_matches(c[i], want) || !state_matches(game_dir, want))) {
                 snprintf(g_error, sizeof g_error, "%s was built for another version or hardware", c[i]);
                 continue;

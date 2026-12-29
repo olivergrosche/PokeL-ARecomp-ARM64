@@ -58,14 +58,14 @@ int rt_hookshot_seed_forced(void) {
 }
 
 int rt_hookshot_anything(void) {
-    const char *e = ENV("LARECOMP_HOOKSHOT_ANY");  // test: 1 / 0 forces it
+    const char *e = ENV("CEUS_HOOKSHOT_ANY");  // test: 1 / 0 forces it
     if (e) return atoi(e) != 0;
     return g_settings.cheat_hookshot || seed_on();
 }
 
 // x0..: the Shot update's frame; attr = the hit surface's attribute word (sp+0x38)
 uint32_t rt_hookshot_attr(Cpu *c, uint32_t attr) {
-    if (ENV("LARECOMP_HOOKSHOT_LOG")) {
+    if (ENV("CEUS_HOOKSHOT_LOG")) {
         uint64_t res = LD64(c->sp + 0xa8);  // hit record
         LOG("[hookshot] hit attr %#x rec %#llx\n", attr, (unsigned long long)res);
     }
@@ -73,7 +73,7 @@ uint32_t rt_hookshot_attr(Cpu *c, uint32_t attr) {
     return attr;
 }
 
-// ---- test hook: LARECOMP_HOOKSHOT_TOUR=<step>;<step>...  step = <Level>:<Locator>:<x>:<z>:<script>
+// ---- test hook: CEUS_HOOKSHOT_TOUR=<step>;<step>...  step = <Level>:<Locator>:<x>:<z>:<script>
 // Warps to Level/Locator, waits for the level, puts Link at x, z, then runs <script> (relative frames):
 // "<t>:<L|R|U|D|A|B|X|Y>:<frames>" input, "<t>:S:0" window shot (build/tour_<SHOT_ID>_<step>_<t>.png),
 // "<t>:E:0" end of the step. Link's position is logged every 10 frames ([tour]). (The shots come out upside down.)
@@ -85,7 +85,7 @@ void hookshot_tour_tick(uint64_t frame) {
     static uint64_t t0;
     if (nsteps < 0) {
         nsteps = 0;
-        const char *e = getenv("LARECOMP_HOOKSHOT_TOUR");
+        const char *e = getenv("CEUS_HOOKSHOT_TOUR");
         if (!e) return;
         char *s = strdup(e);
         for (char *p = strtok(s, ";"); p && nsteps < 64; p = strtok(NULL, ";")) steps[nsteps++] = p;

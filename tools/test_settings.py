@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as directory:
                 lines = [f'language = {setting}', 'aspect = original', 'upscaler = bilinear',
                          'prompts = xbox', 'volume = 1.25', 'volume =', 'language =', f'rando_seed = {seed}']
                 ini.write_bytes((newline.join(lines) + newline).encode())
-                env = dict(os.environ, LARECOMP_SETTINGS=str(ini), LC_ALL='', LC_MESSAGES='', LANG='C')
+                env = dict(os.environ, CEUS_SETTINGS=str(ini), LC_ALL='', LC_MESSAGES='', LANG='C')
                 env.update(locale)
                 subprocess.run([str(exe), code, seed], env=env, check=True, capture_output=True)
                 saved = ini.read_text()
@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as directory:
                         (['upscaler = fsr1'], 'upscaler-chosen'), (['upscaler = metalfx'], 'upscaler-chosen')]:
         ini = directory / 'test.ini'
         ini.write_text('\n'.join(lines) + '\n')
-        subprocess.run([str(exe), mode], env=dict(os.environ, LARECOMP_SETTINGS=str(ini)), check=True, capture_output=True)
+        subprocess.run([str(exe), mode], env=dict(os.environ, CEUS_SETTINGS=str(ini)), check=True, capture_output=True)
         if mode == 'upscaler-auto':
             assert 'upscaler = auto\n' in ini.read_text()
         count += 1
@@ -57,15 +57,15 @@ with tempfile.TemporaryDirectory() as directory:
                                (['resolution = 75%'], 'res-chosen', '75%'), (['resolution = dynamic'], 'res-chosen', 'dynamic')]:
         ini = directory / 'test.ini'
         ini.write_text('\n'.join(lines) + '\n')
-        env = dict(os.environ, LARECOMP_SETTINGS=str(ini))
-        env.pop('LARECOMP_INTEGRATED', None)
+        env = dict(os.environ, CEUS_SETTINGS=str(ini))
+        env.pop('CEUS_INTEGRATED', None)
         subprocess.run([str(exe), mode], env=env, check=True, capture_output=True)
         assert f'resolution = {saved}\n' in ini.read_text(), (lines, ini.read_text())
         count += 1
     # Cosmetics colour rows (shared palette): older names map onto it, Custom is a hex value, unknown -> Default
     ini = directory / 'test.ini'
     ini.write_text('tunic = Yellow\nhearts = Pink\nhair = #12ab34\nshield = Sparkly\nskin = Random\n')
-    subprocess.run([str(exe), 'colours'], env=dict(os.environ, LARECOMP_SETTINGS=str(ini)), check=True, capture_output=True)
+    subprocess.run([str(exe), 'colours'], env=dict(os.environ, CEUS_SETTINGS=str(ini)), check=True, capture_output=True)
     saved = ini.read_text()
     for line in ['tunic = Gold', 'hearts = Pink', 'hair = #12AB34', 'shield = Default', 'skin = Random']:
         assert line + '\n' in saved, (line, saved)
@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as directory:
                           '50000-00004-20000-40G20-04000-0G11R'), (['rando_seed = X'], '')]:
         ini = directory / 'test.ini'
         ini.write_text('\n'.join(lines) + '\n')
-        subprocess.run([str(exe), 'rando-options', value], env=dict(os.environ, LARECOMP_SETTINGS=str(ini)), check=True,
+        subprocess.run([str(exe), 'rando-options', value], env=dict(os.environ, CEUS_SETTINGS=str(ini)), check=True,
                        capture_output=True)
         saved = ini.read_text()
         assert (f'rando_options = {value}\n' in saved) if value else 'rando_options' not in saved, saved

@@ -1,5 +1,5 @@
 // On-screen keyboard (ImGui) for controllers, shared by the game's name entry (runtime/ui/menu.mm keyboard_draw,
-// runtime/hle/swkbd.c) and every text field in our menus (in-game overlay, start screen): ui_input_text.
+// runtime/hle/swkbd.c) and every text field in our menus (in-game overlay): ui_input_text.
 #pragma once
 #include <stddef.h>
 #include "imgui.h"

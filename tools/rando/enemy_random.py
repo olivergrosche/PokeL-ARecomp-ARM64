@@ -66,7 +66,7 @@ def write(out_dir, rooms, enemy_data, enemies_mod, sizes, leb, minibosses=False,
     picks = {'land': ids['land'], 'air': ids['air'], 'air_field': no_vire,
              'water': ids['water'] + ids['water-shallow'], 'water2D': ids['water2D'],
              'water-shallow': ids['water-shallow'], 'tree': ids['tree'], 'hole': ids['hole']}
-    lines = ['# LAS Recomp: enemy randomizer, mode Random (tools/rando/enemy_random.py -> runtime/hle/enemy_random.c)']
+    lines = ['# Ceus: enemy randomizer, mode Random (tools/rando/enemy_random.py -> runtime/hle/enemy_random.c)']
     lines += ['pick\t%s\t%s' % (c, ' '.join('%#x' % x for x in picks[c])) for c in CLASSES]
     lines.append('no2d\t' + ' '.join('%#x' % x for x in enemies_mod.NO_2D))
     lines.append('group\tfly\t' + ' '.join('%#x' % x for x in enemies_mod.FLY_BOMBS))

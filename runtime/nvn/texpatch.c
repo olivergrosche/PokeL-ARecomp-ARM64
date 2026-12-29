@@ -293,14 +293,14 @@ int texpatch_identify(const NvnTexture *t) {
 }
 
 static int prompt_style(void) {
-    // LARECOMP_PROMPTS=nintendo|xbox|playstation: test override, until frame LARECOMP_PROMPTS_UNTIL (then the setting)
+    // CEUS_PROMPTS=nintendo|xbox|playstation: test override, until frame CEUS_PROMPTS_UNTIL (then the setting)
     static int env = -2;
     static long until;
     if (env == -2) {
-        const char *e = getenv("LARECOMP_PROMPTS");
+        const char *e = getenv("CEUS_PROMPTS");
         env = !e ? -1 : !strcmp(e, "xbox") ? PROMPTS_XBOX : !strcmp(e, "playstation") ? PROMPTS_PLAYSTATION :
               !strcmp(e, "nintendo") ? PROMPTS_NINTENDO : !strcmp(e, "steamdeck") ? PROMPTS_STEAMDECK : PROMPTS_AUTO;
-        until = getenv("LARECOMP_PROMPTS_UNTIL") ? atol(getenv("LARECOMP_PROMPTS_UNTIL")) : -1;
+        until = getenv("CEUS_PROMPTS_UNTIL") ? atol(getenv("CEUS_PROMPTS_UNTIL")) : -1;
     }
     extern uint64_t renderer_present_count(void);
     int p = env >= 0 && (until < 0 || (long)renderer_present_count() < until) ? env : g_settings.prompts;
@@ -316,8 +316,8 @@ static int prompt_style(void) {
 }
 
 static bool hide_hero(void) {
-    static int env = -2;  // LARECOMP_HIDE_HERO=0/1: test override
-    if (env == -2) { const char *e = getenv("LARECOMP_HIDE_HERO"); env = e ? atoi(e) != 0 : -1; }
+    static int env = -2;  // CEUS_HIDE_HERO=0/1: test override
+    if (env == -2) { const char *e = getenv("CEUS_HIDE_HERO"); env = e ? atoi(e) != 0 : -1; }
     return env >= 0 ? env : g_settings.hide_hero_icon;
 }
 
@@ -870,11 +870,11 @@ static uint32_t tunic_rgb(void) {  // (+1: 0 = Default)
     return col_target(&g_settings.tunic, COL_SLOT_TUNIC, &rgb) ? rgb + 1 : 0;
 }
 
-// LARECOMP_COSMETICS=<frame>:<tunic>:<hearts>,...  test hook: set the colours (palette names / #RRGGBB) at those frames
+// CEUS_COSMETICS=<frame>:<tunic>:<hearts>,...  test hook: set the colours (palette names / #RRGGBB) at those frames
 static void cosmetics_test(void) {
     static const char *next;
     static int init;
-    if (!init) { init = 1; next = getenv("LARECOMP_COSMETICS"); }
+    if (!init) { init = 1; next = getenv("CEUS_COSMETICS"); }
     long at;
     char tu[32], he[32];
     if (!next || !*next || sscanf(next, "%ld:%31[^:]:%31[^,]", &at, tu, he) != 3) return;

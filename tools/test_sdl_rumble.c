@@ -22,7 +22,7 @@ int main(void) {
     SDL_VirtualJoystickDesc desc; SDL_INIT_INTERFACE(&desc);
     desc.type=SDL_JOYSTICK_TYPE_GAMEPAD; desc.naxes=6; desc.nbuttons=15;
     desc.axis_mask=0x3f; desc.button_mask=0x7fff;
-    desc.name="LAS rumble regression (virtual)"; desc.Rumble=output;
+    desc.name="Ceus rumble regression (virtual)"; desc.Rumble=output;
     SDL_JoystickID id=SDL_AttachVirtualJoystick(&desc); assert(id);
     SDL_Gamepad *pad=SDL_OpenGamepad(id); assert(pad);
     assert(SDL_RumbleGamepad(pad, 32768, 16384, 50));

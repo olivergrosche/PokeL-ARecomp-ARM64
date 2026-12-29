@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT/'tools/za'))
+sys.path.insert(0, str(ROOT/'tools/ceus'))
 import xbox_attack_layout as x
 
 

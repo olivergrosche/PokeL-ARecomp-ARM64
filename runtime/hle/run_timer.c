@@ -124,8 +124,8 @@ void run_timer_tick(void) {
         start_run();
     }
     if (g_state != RUN_GOING) return;
-    // (test) LARECOMP_TIMER_TEST_END=<frame>: the ending at that presented frame
-    bool test_end = ENV("LARECOMP_TIMER_TEST_END") && renderer_present_count() >= (uint64_t)atoll(ENV("LARECOMP_TIMER_TEST_END"));
+    // (test) CEUS_TIMER_TEST_END=<frame>: the ending at that presented frame
+    bool test_end = ENV("CEUS_TIMER_TEST_END") && renderer_present_count() >= (uint64_t)atoll(ENV("CEUS_TIMER_TEST_END"));
     if (g_movie_end || (in_play && !strcmp(game_level_name(), "Ending")) || test_end) {
         finish_run(g_movie_end ? "ending movie" : test_end ? "test" : "Ending level");
         return;

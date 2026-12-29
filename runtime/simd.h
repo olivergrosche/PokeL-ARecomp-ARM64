@@ -75,7 +75,7 @@ typedef u128 __attribute__((aligned(1), may_alias)) u128u;
 // mode switches, volatile temporaries: a quarter to a third of some of Pokémon Z-A's threads). The bits belong to the
 // host thread; they are set on the first such op and cleared again by an op under any other FPCR. (ARM detects
 // tininess before rounding, x86 after: results within an ulp of the smallest normal may differ - harmless.)
-#if defined(__x86_64__) && !defined(LARECOMP_NO_HOST_FTZ)
+#if defined(__x86_64__) && !defined(CEUS_NO_HOST_FTZ)
 #include <xmmintrin.h>
 #define SIMD_MX_FZ 0x8040u  // FTZ | DAZ
 static inline __attribute__((always_inline)) int simd_fz_host(uint64_t fpcr) {

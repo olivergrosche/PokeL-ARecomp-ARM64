@@ -181,7 +181,7 @@ static int draw_bottle;                 // a fragment texture is the bottle's it
 static int draw_heart;                  // ... a HUD / file select heart's: heart colour (Cosmetics tab)
 static bool draw_item_cursor;           // a fragment texture is the Items page's cursor brackets
 static int draw_recolour[2];            // ... Cosmetics recolour textures: their classes (runtime/nvn/recolour.c)
-static char draw_recolour_names[512];   // ... their names (LARECOMP_LOG_RECOLOUR_AT, test)
+static char draw_recolour_names[512];   // ... their names (CEUS_LOG_RECOLOUR_AT, test)
 #define RSCALE_BUFFER_INDEX 18
 
 static int debug_pass_no;
@@ -193,9 +193,9 @@ static int debug_pass_no;
 // - A full clear is recorded on its texture and becomes the load action of the next pass that binds the texture as a
 //   target (no load, no clear quad), whatever comes in between (other targets, dispatches, submits: the clear stays
 //   with the texture). It gets a pass of its own, which only stores, only if the texture is read first (sampled,
-//   copied, presented). That took the remaining 12 clear-only passes of the frame (65 MB at 1x). LARECOMP_MTL_LOAD_CLEAR=0:
-//   clears are quads again; LARECOMP_MTL_DEFER_CLEAR=0: a recorded clear is flushed as soon as its targets change.
-// - SetRenderTargets with the targets already bound keeps the pass open. LARECOMP_MTL_RT_DEDUP=0: ends it as before.
+//   copied, presented). That took the remaining 12 clear-only passes of the frame (65 MB at 1x). CEUS_MTL_LOAD_CLEAR=0:
+//   clears are quads again; CEUS_MTL_DEFER_CLEAR=0: a recorded clear is flushed as soon as its targets change.
+// - SetRenderTargets with the targets already bound keeps the pass open. CEUS_MTL_RT_DEDUP=0: ends it as before.
 // (Don't-care depth / stencil stores were tried here too: the next pass loads the depth in nearly every case, only ~2
 // of the ~8 stores a frame precede a clear of the texture, and a guess learned from the previous frame read stale
 // depth at scene changes. Not worth a wrong frame.)
@@ -214,7 +214,7 @@ static void begin_pass(void);
 static void end_pass(void);
 static NvnTexture *shader_texture_object(int stage, ShaderTexture *st_);
 
-static int td_defer_on(void) { static int v = -1; if (v < 0) { const char *e = ENV("LARECOMP_MTL_DEFER_CLEAR"); v = !e || atoi(e); } return v; }
+static int td_defer_on(void) { static int v = -1; if (v < 0) { const char *e = ENV("CEUS_MTL_DEFER_CLEAR"); v = !e || atoi(e); } return v; }
 
 static TexDefer *td_get(NvnTexture *t, bool create) {
     if (!t) return NULL;
@@ -275,7 +275,7 @@ static void td_flush_shader_textures(int stage, ShaderInfo *si) {
     for (int i = 0; i < si->ntex; i++) td_flush(shader_texture_object(stage, &si->tex[i]));
 }
 
-// Off mode (LARECOMP_MTL_DEFER_CLEAR=0): the recorded clears of the current targets become passes now.
+// Off mode (CEUS_MTL_DEFER_CLEAR=0): the recorded clears of the current targets become passes now.
 static void td_flush_targets(const RtState *rt) {
     if (!td_pending) return;
     for (int i = 0; i < rt->ncolor; i++) td_flush(rt->color[i]);
@@ -326,15 +326,15 @@ static id<MTLCommandBuffer> cb_hist[CB_HIST];
 // results the CPU reads (texture-to-buffer and buffer-to-buffer copies) are flushed synchronously at translation,
 // so they don't depend on the fence. The frame timing counters would be read a frame before their GPU time is
 // known: in this mode an end counter reports the latest completed frame's GPU span (counters_resolve keeps it host
-// side and no longer writes the game's memory late - the game may have reused the slot). LARECOMP_GPU_OVERLAP=0:
+// side and no longer writes the game's memory late - the game may have reused the slot). CEUS_GPU_OVERLAP=0:
 // off (the wait on the fence's own submission, as before).
 static uint64_t deferred_seq;  // (cb_lock) the fence the game was told is done but whose submission wasn't waited for
 static bool overlap_on(void) {
     static int on = -1;
     if (on < 0) {
-        const char *e = ENV("LARECOMP_GPU_OVERLAP");
+        const char *e = ENV("CEUS_GPU_OVERLAP");
         on = !e || atoi(e) != 0;
-        LOG("[metal] GPU overlap %s (the game's frame fence waited one frame late; LARECOMP_GPU_OVERLAP=0: off)\n", on ? "on" : "off");
+        LOG("[metal] GPU overlap %s (the game's frame fence waited one frame late; CEUS_GPU_OVERLAP=0: off)\n", on ? "on" : "off");
     }
     return on;
 }
@@ -347,7 +347,7 @@ static uint64_t g_last_gpu_frame_ticks;  // (overlap) the latest resolved counte
 // counter (Apple GPUs have no timestamps inside a buffer), and once that's done the counter gets the GPU's time
 // there: the end of the buffer before it, or the start of the one after it if the GPU sat idle in between. Until
 // then the host clock (the game waits on its fence before reading them; resolved after each wait). As vulkan/exec.c.
-// LARECOMP_MTL_COUNTER=cpu: the host clock only.
+// CEUS_MTL_COUNTER=cpu: the host clock only.
 #define CTR_MAX 64
 static struct { uint64_t *out; const uint64_t *start; uint64_t before, after; } ctr_pend[CTR_MAX];
 static int nctr;
@@ -552,7 +552,7 @@ uint64_t renderer_fence_seq(void) {
 // Wait until submission `seq` has completed (0 = nothing to wait for).
 void renderer_wait_seq(uint64_t seq) {
     if (!seq) return;
-    if (ENV("LARECOMP_LOG_FENCES")) {  // (debug) how far behind the newest submission the waited fence is
+    if (ENV("CEUS_LOG_FENCES")) {  // (debug) how far behind the newest submission the waited fence is
         extern uint64_t renderer_present_count(void);
         static uint64_t f0, hist[6], frames_seen;
         uint64_t f = renderer_present_count();
@@ -642,10 +642,10 @@ static id<MTLTexture> view_cached(id<MTLTexture> base, uint64_t params, id<MTLTe
     slot = free_slot >= 0 ? (uint32_t)free_slot : start;
     id<MTLTexture> v = make();
     if (!v) return base;
-    if (ENV("LARECOMP_LOG_VIEWCREATE")) {  // (debug: what keeps making new views - overworld soak, views pile up)
+    if (ENV("CEUS_LOG_VIEWCREATE")) {  // (debug: what keeps making new views - overworld soak, views pile up)
         extern uint64_t renderer_present_count(void);
         static int n;
-        if (renderer_present_count() > (uint64_t)atol(ENV("LARECOMP_LOG_VIEWCREATE")) && n++ < 400)
+        if (renderer_present_count() > (uint64_t)atol(ENV("CEUS_LOG_VIEWCREATE")) && n++ < 400)
             LOG("[viewnew] f%llu base %p %s %lux%lu fmt %lu type %lu params %#llx live %d\n", (unsigned long long)renderer_present_count(),
                 (__bridge void *)base, base.label.UTF8String, (unsigned long)base.width, (unsigned long)base.height,
                 (unsigned long)base.pixelFormat, (unsigned long)base.textureType, (unsigned long long)params, g_views_live);
@@ -739,8 +739,8 @@ static id<MTLTexture> view_texture(NvnTexture *t, const NvnTextureView *v, bool 
     if (lv0 + nlv > base.mipmapLevelCount) nlv = base.mipmapLevelCount - lv0;
     if (pf == base.pixelFormat && lv0 == 0 && nlv == base.mipmapLevelCount && ly0 == 0 && type == base.textureType)
         return base;
-    static int vlog;  // LARECOMP_LOG_VIEWS: texture views that change the pixel format
-    if (pf != base.pixelFormat && vlog < 20 && getenv("LARECOMP_LOG_VIEWS")) {
+    static int vlog;  // CEUS_LOG_VIEWS: texture views that change the pixel format
+    if (pf != base.pixelFormat && vlog < 20 && getenv("CEUS_LOG_VIEWS")) {
         vlog++;
         LOG("[view] tex fmt %#x (mtl %lu) viewed as nvn %#x (mtl %lu)\n", t->format, (unsigned long)base.pixelFormat, v->format, (unsigned long)pf);
     }
@@ -840,8 +840,8 @@ static void begin_pass(void) {
             if (!mw || (int)tex.width < mw) mw = (int)tex.width;
             if (!mh || (int)tex.height < mh) mh = (int)tex.height;
         }
-        static int whole = -1;  // LARECOMP_PASS_WHOLE=1: the attachments' whole size, as before (tests)
-        if (whole < 0) whole = getenv("LARECOMP_PASS_WHOLE") && atoi(getenv("LARECOMP_PASS_WHOLE"));
+        static int whole = -1;  // CEUS_PASS_WHOLE=1: the attachments' whole size, as before (tests)
+        if (whole < 0) whole = getenv("CEUS_PASS_WHOLE") && atoi(getenv("CEUS_PASS_WHOLE"));
         if (!whole && cw > 0 && ch > 0 && (cw < mw || ch < mh)) {
             pass_rt_w = cw < mw ? cw : mw, pass_rt_h = ch < mh ? ch : mh;
             rp.renderTargetWidth = (NSUInteger)pass_rt_w;
@@ -851,9 +851,9 @@ static void begin_pass(void) {
     // Commit the frame in chunks: the GPU starts on the first passes while the CPU still encodes the rest. The
     // game waits for its previous frame before it submits the next one, so with one command buffer per frame the
     // GPU sat idle during our encoding and a frame cost GPU + encoding time (5120x1440 with the GPU clocked down:
-    // ~15.5 + a few ms -> missed vsync -> 30 fps). LARECOMP_CHUNK_PASSES=<n> (0 = one buffer per frame).
+    // ~15.5 + a few ms -> missed vsync -> 30 fps). CEUS_CHUNK_PASSES=<n> (0 = one buffer per frame).
     static int chunk = -1;
-    if (chunk < 0) { const char *e = ENV("LARECOMP_CHUNK_PASSES"); chunk = e ? atoi(e) : 8; }
+    if (chunk < 0) { const char *e = ENV("CEUS_CHUNK_PASSES"); chunk = e ? atoi(e) : 8; }
     if (chunk > 0 && cmdbuf && ++g_passes_in_cb >= chunk) renderer_submit();
     enc = [cb() renderCommandEncoderWithDescriptor:rp];
     opening_pass = false;
@@ -968,7 +968,7 @@ static void attachment_formats_rec(MTLRenderPipelineDescriptor *pd, const Shader
 static bool record_clear(int index, int kind, const void *color, uint32_t mask, bool depth, float dval, bool stencil,
                          uint32_t sval, uint32_t smask) {
     static int on = -1;
-    if (on < 0) { const char *e = ENV("LARECOMP_MTL_LOAD_CLEAR"); on = !e || atoi(e); }
+    if (on < 0) { const char *e = ENV("CEUS_MTL_LOAD_CLEAR"); on = !e || atoi(e); }
     if (!on || (enc && !st.rt_dirty)) return false;
     NvnTexture *t = index >= 0 ? (index < st.rt.ncolor ? st.rt.color[index] : NULL) : st.rt.depth;
     if (!t) return false;
@@ -1046,7 +1046,7 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
 
 // ------------------------------------------------------------------ shaders (debug dump)
 static void dump_program(NvnProgram *p) {
-    if (!getenv("LARECOMP_DUMP_SHADERS")) return;
+    if (!getenv("CEUS_DUMP_SHADERS")) return;
     static int n;
     mkdir("build/shaders", 0755);
     for (int s = 0; s < 6; s++) {
@@ -1100,7 +1100,7 @@ static uint64_t ring_alloc(const void *data, uint64_t size) {
 
 static void ring_reset(void) { ring_off = 0; }
 
-// (debug) LARECOMP_LOG_BINDS=1: guest memory the GPU reads in place, per frame (bytes bound; distinct ranges once),
+// (debug) CEUS_LOG_BINDS=1: guest memory the GPU reads in place, per frame (bytes bound; distinct ranges once),
 // and the ranges of the previous frame whose contents the game rewrote by the time this frame is translated: with
 // the frame fence deferred (overlap) the GPU may still read them - the racing data.
 static uint64_t range_hash(uint64_t addr, uint64_t size) {
@@ -1111,7 +1111,7 @@ static uint64_t range_hash(uint64_t addr, uint64_t size) {
 }
 static void bind_note(int kind, uint64_t addr, uint64_t size) {
     static int on = -1;
-    if (on < 0) on = ENV("LARECOMP_LOG_BINDS") != NULL;
+    if (on < 0) on = ENV("CEUS_LOG_BINDS") != NULL;
     if (!on) return;
     extern uint64_t renderer_present_count(void);
     extern int nvn_pool_flags_at(uint64_t addr);
@@ -1143,7 +1143,7 @@ static void bind_note(int kind, uint64_t addr, uint64_t size) {
         frame = f;
     }
     all[kind] += size; n[kind]++;
-    {   // (LARECOMP_WATCH_ADDR) the frames in which the watched range is bound for the GPU
+    {   // (CEUS_WATCH_ADDR) the frames in which the watched range is bound for the GPU
         extern uint64_t g_watch_lo, g_watch_hi;
         static uint64_t last;
         if (g_watch_lo && addr < g_watch_hi && addr + size > g_watch_lo && last != f) { last = f; LOG("[watch-bind] frame %llu kind %d %llx+%llu\n", (unsigned long long)f, kind, (unsigned long long)addr, (unsigned long long)size); }
@@ -1164,13 +1164,13 @@ extern uint64_t renderer_exec_frame(void);
 // addresses) lives in pools the CPU writes uncached and the GPU reads uncached (NVN flags CPU_UNCACHED | GPU_UNCACHED,
 // 0x12 - a 64 MB and a 96 MB pool), a ring the game reuses once the frame's fence has passed. With the fence waited a
 // frame late (overlap) the CPU rewrites those vertices while the previous frame's GPU may still read them: a one-frame
-// flicker on the path by the Face Shrine (an M3 Max at any resolution; LARECOMP_LOG_BINDS "[race] ... vertex ... pool
+// flicker on the path by the Face Shrine (an M3 Max at any resolution; CEUS_LOG_BINDS "[race] ... vertex ... pool
 // flags 0x12" every sample). So vertex and index ranges in such pools are copied at translation (the ring the uniforms
 // use), as the storage snapshots are; static meshes live in cached pools and stay in place. The pool table is small
-// (nvn_pool_flags_at), the ranges are; the stats line counts them ("vcopy"). LARECOMP_DYN_COPY=0: off (in place).
+// (nvn_pool_flags_at), the ranges are; the stats line counts them ("vcopy"). CEUS_DYN_COPY=0: off (in place).
 static bool dyn_copy(uint64_t addr, uint64_t size) {
     static int on = -1;
-    if (on < 0) { const char *x = ENV("LARECOMP_DYN_COPY"); on = x && atoi(x) != 0 && overlap_on(); }  // (off by default: the rewrites are real but not the visible flicker; ~25 KB a frame when on)
+    if (on < 0) { const char *x = ENV("CEUS_DYN_COPY"); on = x && atoi(x) != 0 && overlap_on(); }  // (off by default: the rewrites are real but not the visible flicker; ~25 KB a frame when on)
     if (!on || size > (1u << 20)) return false;  // (a range over 1 MB isn't per-frame geometry: in place, as before)
     extern int nvn_pool_flags_at(uint64_t addr);
     int pf = nvn_pool_flags_at(addr);
@@ -1180,7 +1180,7 @@ static bool dyn_copy(uint64_t addr, uint64_t size) {
 }
 static void bind_guest(id<MTLRenderCommandEncoder> e, bool vertex_stage, uint64_t addr, uint64_t size, int index) {
     if (addr >= HEAP_BASE && addr + size <= HEAP_BASE + HEAP_MAX && (addr & 3) == 0) {
-        bind_note(0, addr, size);  // (LARECOMP_LOG_BINDS: the race detector still reports the rewrites; copied, they are harmless)
+        bind_note(0, addr, size);  // (CEUS_LOG_BINDS: the race detector still reports the rewrites; copied, they are harmless)
         snap_note_vertex_bind(addr, size);
         if (!dyn_copy(addr, size)) {
             if (vertex_stage) [e setVertexBuffer:g_guest_buffer offset:addr - HEAP_BASE atIndex:index];
@@ -1344,7 +1344,7 @@ static int rt_kind(uint32_t f) {
 #define PROG_TAB 4096
 static struct { uint64_t key; void *prog; } prog_tab[PROG_TAB];
 
-// ------------------------------------------------------------------ binary archive (off; LARECOMP_METAL_ARCHIVE=1: on)
+// ------------------------------------------------------------------ binary archive (off; CEUS_METAL_ARCHIVE=1: on)
 // Off by default (#52): on macOS 26 Metal's archive writer can crash in serializeToURL (dispatch_retain(NULL) in
 // materializeAirNTFromOnlineForSlice, seen on an M4) when an entry it queued lacks a part. The preparation keeps macOS's
 // own shader cache warm, so the archive only helped when that cache was cleared without a macOS update. Off, a file
@@ -1455,7 +1455,7 @@ static void archive_open(void) {  // (at the first pipeline / preparation)
             }
             closedir(cd);
         }
-        const char *on = getenv("LARECOMP_METAL_ARCHIVE");
+        const char *on = getenv("CEUS_METAL_ARCHIVE");
         if (!on || !atoi(on)) {
             if (remove(ARCHIVE_FILE) == 0) LOG("[metal] removed the shader archive (off)\n");
             remove(ARCHIVE_TAG);
@@ -1534,9 +1534,9 @@ static id<MTLComputePipelineState> archive_compute_pipeline(id<MTLFunction> f, N
     return [dev newComputePipelineStateWithDescriptor:cd options:MTLPipelineOptionNone reflection:nil error:err];
 }
 
-static bool sync_shaders(void) {  // LARECOMP_SYNC_SHADERS: compile on first use, blocking (deterministic tests)
+static bool sync_shaders(void) {  // CEUS_SYNC_SHADERS: compile on first use, blocking (deterministic tests)
     static int v = -1;
-    if (v < 0) v = getenv("LARECOMP_SYNC_SHADERS") != NULL;
+    if (v < 0) v = getenv("CEUS_SYNC_SHADERS") != NULL;
     return v;
 }
 
@@ -1546,8 +1546,8 @@ static void compile_program(Prog *pr) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ vopts = [MTLCompileOptions new]; vopts.preserveInvariance = YES; });
     double t0 = now_ms();
-    // LARECOMP_SHADER_SALT=<text>: tag sources so Metal's disk cache misses (measure cold first-use compiles)
-    NSString *salt = getenv("LARECOMP_SHADER_SALT") ? [NSString stringWithFormat:@"\n// %s\n", getenv("LARECOMP_SHADER_SALT")] : @"";
+    // CEUS_SHADER_SALT=<text>: tag sources so Metal's disk cache misses (measure cold first-use compiles)
+    NSString *salt = getenv("CEUS_SHADER_SALT") ? [NSString stringWithFormat:@"\n// %s\n", getenv("CEUS_SHADER_SALT")] : @"";
     id<MTLLibrary> vl = [dev newLibraryWithSource:[@(pr->vi->msl) stringByAppendingString:salt] options:vopts error:&err];
     if (!vl) { LOG("[shader] VS compile failed: %s\n%s\n", err.localizedDescription.UTF8String, pr->vi->msl); pr->failed = true; return; }
     id<MTLLibrary> fl = [dev newLibraryWithSource:[@(pr->fi->msl) stringByAppendingString:salt] options:nil error:&err];
@@ -1583,7 +1583,7 @@ static bool translate_program(Prog *pr, const uint8_t *vcode, size_t vmax, const
     fkey->vs_out_mask = pr->vi->out_mask;
     pr->fi = slow_translate(fcode, fmax, STAGE_FRAGMENT, fkey);
     if (!pr->fi->msl) { LOG("[shader] FS translate failed: %s\n", pr->fi->error); pr->failed = true; return false; }
-    if (getenv("LARECOMP_SAVE_MSL") && vaddr) {
+    if (getenv("CEUS_SAVE_MSL") && vaddr) {
         mkdir("build/msl", 0755);
         char path[256];
         snprintf(path, sizeof path, "build/msl/%llx_vs.metal", vaddr);
@@ -1671,16 +1671,16 @@ static Prog *get_program(NvnProgram *p, ShaderKey *vkey, ShaderKey *fkey) {
     prog_tab[slot].prog = (__bridge void *)pr;  // retained by the cache dictionary
     dump_program(p);
     {
-        // LARECOMP_DBG_FS=<fs code addr hex>:<pc hex>:<reg>
+        // CEUS_DBG_FS=<fs code addr hex>:<pc hex>:<reg>
         static int parsed;
         static unsigned long long dbg_addr;
         static unsigned dbg_pc;
         static int dbg_reg;
-        if (!parsed) { parsed = 1; const char *e = getenv("LARECOMP_DBG_FS"); if (e) sscanf(e, "%llx:%x:%d", &dbg_addr, &dbg_pc, &dbg_reg); }
+        if (!parsed) { parsed = 1; const char *e = getenv("CEUS_DBG_FS"); if (e) sscanf(e, "%llx:%x:%d", &dbg_addr, &dbg_pc, &dbg_reg); }
         maxwell_dbg_code = dbg_addr ? (const uint8_t *)(uintptr_t)dbg_addr : NULL;
         static unsigned long long dbg_vs;
         static int vparsed;
-        if (!vparsed) { vparsed = 1; const char *e = getenv("LARECOMP_DBG_VS"); if (e) dbg_vs = strtoull(e, NULL, 16); }
+        if (!vparsed) { vparsed = 1; const char *e = getenv("CEUS_DBG_VS"); if (e) dbg_vs = strtoull(e, NULL, 16); }
         maxwell_dbg_vs = dbg_vs ? (const uint8_t *)(uintptr_t)dbg_vs : NULL;
         maxwell_dbg_pc = dbg_pc;
         maxwell_dbg_reg = dbg_reg;
@@ -1699,7 +1699,7 @@ static Prog *get_program(NvnProgram *p, ShaderKey *vkey, ShaderKey *fkey) {
     // First-time compiles take ~40 ms each on Metal: build off the render thread; draws using this program are
     // skipped until it's ready (the object appears a few frames later instead of the game stalling).
     static dispatch_queue_t q;
-    if (!q) q = dispatch_queue_create("larecomp.shaders", DISPATCH_QUEUE_CONCURRENT);
+    if (!q) q = dispatch_queue_create("ceus.shaders", DISPATCH_QUEUE_CONCURRENT);
     dispatch_async(q, ^{ compile_program(pr); });
     return pr;
 }
@@ -1726,18 +1726,18 @@ static id<MTLSamplerState> sampler_for(NvnSamplerDesc *d) {
     sd.lodMinClamp = d->lod_min;
     sd.lodMaxClamp = d->lod_max > 1000 ? FLT_MAX : d->lod_max;
     if (d->max_aniso > 1) sd.maxAnisotropy = (NSUInteger)fminf(d->max_aniso, 16);
-    if (d->lod_bias != 0 && getenv("LARECOMP_LOG_BIAS"))
+    if (d->lod_bias != 0 && getenv("CEUS_LOG_BIAS"))
         LOG("[sampler] lod bias %g (min filter %u, aniso %g)\n", d->lod_bias, mf, d->max_aniso);
-    static float lodmin = -1;  // LARECOMP_LOD_MIN=<n>: skip the n sharpest mips everywhere (aliasing experiments)
-    if (lodmin < 0) lodmin = getenv("LARECOMP_LOD_MIN") ? (float)atof(getenv("LARECOMP_LOD_MIN")) : 0;
+    static float lodmin = -1;  // CEUS_LOD_MIN=<n>: skip the n sharpest mips everywhere (aliasing experiments)
+    if (lodmin < 0) lodmin = getenv("CEUS_LOD_MIN") ? (float)atof(getenv("CEUS_LOD_MIN")) : 0;
     if (lodmin > 0 && mf > 1) sd.lodMinClamp = fmaxf(sd.lodMinClamp, lodmin);
-    static int stest = -1;  // LARECOMP_SAMPLER_TEST: full mip range + 16x aniso on mipmapped samplers (moire test)
-    if (stest < 0) stest = getenv("LARECOMP_SAMPLER_TEST") != NULL;
+    static int stest = -1;  // CEUS_SAMPLER_TEST: full mip range + 16x aniso on mipmapped samplers (moire test)
+    if (stest < 0) stest = getenv("CEUS_SAMPLER_TEST") != NULL;
     if (stest && mf > 1) { sd.lodMinClamp = 0; sd.lodMaxClamp = FLT_MAX; sd.maxAnisotropy = 16; }
-    if (getenv("LARECOMP_LOG_SAMPLERS"))
+    if (getenv("CEUS_LOG_SAMPLERS"))
         LOG("[sampler] min %u mag %u lod %g..%g aniso %g wrap %u %u\n", mf, d->mag_filter, d->lod_min, d->lod_max, d->max_aniso,
             d->wrap[0], d->wrap[1]);
-    if (d->compare_mode) sd.compareFunction = getenv("LARECOMP_NO_SHADOW") ? MTLCompareFunctionAlways : compare_fn((uint8_t)d->compare_func);
+    if (d->compare_mode) sd.compareFunction = getenv("CEUS_NO_SHADOW") ? MTLCompareFunctionAlways : compare_fn((uint8_t)d->compare_func);
     sd.supportArgumentBuffers = NO;
     id<MTLSamplerState> s = [dev newSamplerStateWithDescriptor:sd];
     d->backend = (void *)CFBridgingRetain(s);
@@ -1918,7 +1918,7 @@ static bool is_attachment(NvnTexture *t) {
 static void resolve_feedback(Prog *pr) {
     nfeedback = 0;
     static int off = -1;
-    if (off < 0) off = getenv("LARECOMP_NO_FEEDBACK") != NULL;
+    if (off < 0) off = getenv("CEUS_NO_FEEDBACK") != NULL;
     if (off) return;
     ShaderInfo *infos[2] = {pr->vi, pr->fi};
     for (int sg = 0; sg < 2; sg++)
@@ -1932,7 +1932,7 @@ static void resolve_feedback(Prog *pr) {
             NSMutableDictionary *copies = g_snap_copies;
             NSValue *key = [NSValue valueWithPointer:t];
             static int nosnap = -1;
-            if (nosnap < 0) nosnap = getenv("LARECOMP_NO_SNAPSHOT_REUSE") != NULL;
+            if (nosnap < 0) nosnap = getenv("CEUS_NO_SNAPSHOT_REUSE") != NULL;
             int si = -1;
             for (int k = 0; k < 8; k++) if (snap_tex[k] == t) si = k;
             // A draw that writes the same depth buffer it samples can't depend on what it reads (that is undefined on the
@@ -1946,7 +1946,7 @@ static void resolve_feedback(Prog *pr) {
             }
             stat_feedback_copies++;
             static int logfb = -1;
-            if (logfb < 0) logfb = getenv("LARECOMP_LOG_FEEDBACK") != NULL;
+            if (logfb < 0) logfb = getenv("CEUS_LOG_FEEDBACK") != NULL;
             if (logfb && stat_feedback_copies % 50 == 1)
                 LOG("[feedback] copy %s %ux%u fmt %#x stage %d fs %016llx (last invalidated by %s) ds %d/%d/%d stencil %d ncolor %d c0 %ux%u fmt %#x mask %x\n", t == st.rt.depth ? "DEPTH" : "COLOR",
                     t->width, t->height, t->format, sg, (unsigned long long)g_cur_fs_hash, si >= 0 ? snap_why[si] : "new",
@@ -2141,7 +2141,7 @@ static void bind_textures(int stage, ShaderInfo *si) {
 // ---- storage buffers the game rewrites one frame ahead (overlap)
 // The game's tiled light / exposure lists: each frame its CPU memcpys the list for the frame after this one into
 // the buffer the frame being drawn reads (7281e33500+32640 and 7281e3bd00+2040, alternating by frame; f_7000fe5960
-// found with LARECOMP_WATCH_ADDR), which the Switch's fence made safe. With the fence deferred that copy lands while
+// found with CEUS_WATCH_ADDR), which the Switch's fence made safe. With the fence deferred that copy lands while
 // the GPU still reads the list: screen-aligned tiles without shadow, a dark saturated picture when the exposure
 // program (72a8da6000) reads it - worse the slower the GPU. Other storage data (the skinning program 72a8da0000's
 // outputs in slots 6-9, read in place by the exposure program and by draws binding them as vertex data from an
@@ -2159,7 +2159,7 @@ static void bind_textures(int stage, ShaderInfo *si) {
 // again when the level changes or after 10 s unused. With the write watch below (the default) a compute-only range
 // starts in place and is copied from the first CPU store into it instead - the probe is the fallback.
 // ~100 KB copied and hashed per frame in the field.
-// LARECOMP_OVERLAP_SNAP=0: off (everything in place).
+// CEUS_OVERLAP_SNAP=0: off (everything in place).
 #define SNAP_RING (16u << 20)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
 typedef struct { uint64_t addr, size, copy, pristine, hash, frame; uint32_t gen, level; uint8_t mode; bool cs_bound, draw_bound; } RangeState;
@@ -2171,7 +2171,7 @@ static uint32_t rs_level_gen = 1;
 static bool snap_on(void) {
     static int on = -1;
     if (on < 0) {
-        const char *e = ENV("LARECOMP_OVERLAP_SNAP");
+        const char *e = ENV("CEUS_OVERLAP_SNAP");
         on = (!e || atoi(e) != 0) && overlap_on();
         if (on) {
             extern uint64_t kernel_heap_size(void);
@@ -2246,7 +2246,7 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
         const uint8_t *a = (const uint8_t *)(uintptr_t)old, *b = (const uint8_t *)(uintptr_t)old_p;
         uint64_t kept = 0;
         for (uint64_t i = 0; i < e->size; i++) if (a[i] != b[i] && src[i] == b[i]) { dst[i] = a[i]; kept++; }
-        if (kept) { static int n; if (n++ < 20 || ENV("LARECOMP_LOG_BINDS")) LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame()); }
+        if (kept) { static int n; if (n++ < 20 || ENV("CEUS_LOG_BINDS")) LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame()); }
     }
     e->copy = at;
     if (keep) { e->pristine = at + e->size; memcpy((void *)(uintptr_t)e->pristine, src, e->size); }
@@ -2267,7 +2267,7 @@ static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of ent
 // registered with rt_fault_watch_hook, renderer_watch_fault), the handler opens the page again and, if the store hit inside a watched range, marks that
 // range CPU-written: COPY from then on. A store to a watched page outside any range only opens the page. A GPU
 // output is never stored to by the CPU and stays in place. A few pages and at most a few faults a frame.
-// LARECOMP_OVERLAP_WATCH=0: off (compute-only ranges stay in place, as before).
+// CEUS_OVERLAP_WATCH=0: off (compute-only ranges stay in place, as before).
 #define WATCH_PAGES 64
 static struct { uint64_t page; volatile int armed; } watch_pages[WATCH_PAGES];
 static int nwatch_pages;
@@ -2279,7 +2279,7 @@ bool renderer_watch_fault(uint64_t fa);
 static bool watch_on(void) {
     static int on = -1;
     if (on < 0) {
-        const char *e = ENV("LARECOMP_OVERLAP_WATCH");
+        const char *e = ENV("CEUS_OVERLAP_WATCH");
         on = !e || atoi(e) != 0;
         if (on) { extern void rt_fault_watch_hook(bool (*hook)(uint64_t fa)); rt_fault_watch_hook(renderer_watch_fault); }  // (dispatch.c: faults come here first)
     }
@@ -2288,7 +2288,7 @@ static bool watch_on(void) {
 static uint64_t watch_stat_ns, watch_stat_arms, watch_stat_faults, watch_stat_frame;  // (diagnostics: the cost per frame)
 static void watch_stat_tick(uint64_t f) {
     if (f == watch_stat_frame) return;
-    if (watch_stat_ns > 2000000 || (ENV("LARECOMP_LOG_BINDS") && f % 120 == 0))
+    if (watch_stat_ns > 2000000 || (ENV("CEUS_LOG_BINDS") && f % 120 == 0))
         LOG("[watch] frame %llu: %llu arms, %llu faults, %.2f ms in mprotect\n", (unsigned long long)watch_stat_frame, (unsigned long long)watch_stat_arms,
             (unsigned long long)watch_stat_faults, watch_stat_ns / 1e6);
     watch_stat_frame = f; watch_stat_ns = watch_stat_arms = watch_stat_faults = 0;
@@ -2316,9 +2316,9 @@ bool renderer_watch_fault(uint64_t fa) {
     plat_protect(pg, PLAT_PAGE, PLAT_PROT_RW);
     watch_stat_ns += plat_now_ns() - t0; watch_stat_faults++;
     watch_pages[i].armed = 0;
-    {   // (debug) LARECOMP_LOG_FAULTS=<from>,<to>: every store fault in those frames: address, the range it is in, the storing function
+    {   // (debug) CEUS_LOG_FAULTS=<from>,<to>: every store fault in those frames: address, the range it is in, the storing function
         static long lf = -1, lt; static int nl;
-        if (lf < 0) { const char *x = ENV("LARECOMP_LOG_FAULTS"); lf = 0; if (x) sscanf(x, "%ld,%ld", &lf, &lt); }
+        if (lf < 0) { const char *x = ENV("CEUS_LOG_FAULTS"); lf = 0; if (x) sscanf(x, "%ld,%ld", &lf, &lt); }
         uint64_t f = renderer_exec_frame();
         if (lf && (long)f >= lf && (long)f <= lt && nl++ < 400) {
             extern uint64_t g_fault_lr; extern const char *rt_host_sym(uint64_t pc, uint64_t *off);
@@ -2336,7 +2336,7 @@ bool renderer_watch_fault(uint64_t fa) {
     // it says nothing about the buffers beside it, and marking them copied BowWow's skinning output, which the
     // CPU reads back every frame (f_700102d0f4: the body's chain) - read from the frozen original once the dispatch
     // wrote the copy, the body came apart into spikes as a companion indoors. A store outside every range (per-frame
-    // constants next to a buffer) only opens the page. LARECOMP_LOG_BINDS: "[snap] ... never inside" shows what
+    // constants next to a buffer) only opens the page. CEUS_LOG_BINDS: "[snap] ... never inside" shows what
     // this marked by neighbourhood.
     int x = -1;
     for (int k = 0; k < nrs; k++) if (fa >= rs_tab[k].addr && fa < rs_tab[k].addr + rs_tab[k].size) { x = k; break; }
@@ -2350,9 +2350,9 @@ bool renderer_watch_fault(uint64_t fa) {
     return true;
 }
 
-static void snap_note_vertex_bind(uint64_t addr, uint64_t size) {  // (LARECOMP_LOG_BINDS) reads the original, not the copy
+static void snap_note_vertex_bind(uint64_t addr, uint64_t size) {  // (CEUS_LOG_BINDS) reads the original, not the copy
     static int on = -1, n;
-    if (on < 0) on = ENV("LARECOMP_LOG_BINDS") != NULL;
+    if (on < 0) on = ENV("CEUS_LOG_BINDS") != NULL;
     if (!on || n >= 40) return;
     for (int i = 0; i < nrs; i++)
         if (rs_tab[i].mode == RS_COPY && rs_tab[i].copy && addr < rs_tab[i].addr + rs_tab[i].size && addr + size > rs_tab[i].addr) {
@@ -2397,10 +2397,10 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f;
         e->cs_bound = cs_slot;
         rs_cpu_wrote[e - rs_tab] = 0, rs_store_frame[e - rs_tab] = 0, rs_hit_inside[e - rs_tab] = 0;
-        {   // (debug) LARECOMP_WATCH_SIZE=<size>,<frame>,<page>,<frames>: the data watchpoint (dispatch.c, any access, the
+        {   // (debug) CEUS_WATCH_SIZE=<size>,<frame>,<page>,<frames>: the data watchpoint (dispatch.c, any access, the
             // GPU stalls on the protected page) on page <page> of the first range of that size bound from <frame>, for <frames> frames
             static long ws = -1, wf, wp, wn; static bool armed; static uint64_t at;
-            if (ws < 0) { const char *x = ENV("LARECOMP_WATCH_SIZE"); ws = 0; if (x) sscanf(x, "%ld,%ld,%ld,%ld", &ws, &wf, &wp, &wn); }
+            if (ws < 0) { const char *x = ENV("CEUS_WATCH_SIZE"); ws = 0; if (x) sscanf(x, "%ld,%ld,%ld,%ld", &ws, &wf, &wp, &wn); }
             if (ws && !armed && (long)size == ws && (long)f >= wf) {
                 extern uint64_t g_watch_lo, g_watch_hi; extern void watch_arm(void);
                 armed = true; at = f; g_watch_lo = addr + wp * PLAT_PAGE; g_watch_hi = addr + size; watch_arm();
@@ -2454,7 +2454,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         rs_log(e, "probe -> copy (the CPU rewrote it)", cs_slot, f);
         return rs_copy_make(e, h);
     default:  // RS_COPY
-        {   static int on = -1, n; if (on < 0) on = ENV("LARECOMP_LOG_BINDS") != NULL;
+        {   static int on = -1, n; if (on < 0) on = ENV("CEUS_LOG_BINDS") != NULL;
             if (on && n < 4000 && size >= 2040) {
                 uint64_t hc = e->copy ? range_hash(e->copy, size) : 0;
                 static int quiet, gw;  // (every remake of a GPU-written copy - the GPU's state in it is lost; 200 of the GPU-written binds; 40 of the rest)
@@ -2536,7 +2536,7 @@ static NSMutableDictionary *g_cs_progs;  // code address -> CsProg
 static void compile_compute(CsProg *cp) {
     NSError *err = nil;
     double t0 = now_ms();
-    NSString *salt = getenv("LARECOMP_SHADER_SALT") ? [NSString stringWithFormat:@"\n// %s\n", getenv("LARECOMP_SHADER_SALT")] : @"";
+    NSString *salt = getenv("CEUS_SHADER_SALT") ? [NSString stringWithFormat:@"\n// %s\n", getenv("CEUS_SHADER_SALT")] : @"";
     id<MTLLibrary> lib = [dev newLibraryWithSource:[@(cp->si->msl) stringByAppendingString:salt] options:nil error:&err];
     id<MTLFunction> f = lib ? [lib newFunctionWithName:@"main0"] : nil;
     id<MTLComputePipelineState> pipe = f ? archive_compute_pipeline(f, &err) : nil;
@@ -2611,7 +2611,7 @@ static CsProg *compute_program(NvnProgram *p) {
     cp->code_addr = ss->code_addr;
     memcpy(cp->local, local, sizeof local);
     if (!translate_compute(cp, (const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset ? ss->const_offset : 0x10000)) return NULL;
-    if (getenv("LARECOMP_SAVE_MSL") && cp->si && cp->si->msl) {  // (debug, as the draw programs': build/msl/<code addr>_cs.metal)
+    if (getenv("CEUS_SAVE_MSL") && cp->si && cp->si->msl) {  // (debug, as the draw programs': build/msl/<code addr>_cs.metal)
         mkdir("build/msl", 0755);
         char path[256];
         snprintf(path, sizeof path, "build/msl/%llx_cs.metal", (unsigned long long)ss->code_addr);
@@ -2623,23 +2623,23 @@ static CsProg *compute_program(NvnProgram *p) {
     }
     // compiled off the render thread, as graphics programs are (get_program): the first dispatches are skipped
     static dispatch_queue_t q;
-    if (!q) q = dispatch_queue_create("larecomp.compute", DISPATCH_QUEUE_CONCURRENT);
+    if (!q) q = dispatch_queue_create("ceus.compute", DISPATCH_QUEUE_CONCURRENT);
     dispatch_async(q, ^{ compile_compute(cp); });
     return cp;
 }
 
 static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     snap_reason = "compute"; snapshots_invalidate(NULL);
-    {   // (debug) LARECOMP_WATCH_ADDR: the data watchpoint (dispatch.c) armed once the game draws
+    {   // (debug) CEUS_WATCH_ADDR: the data watchpoint (dispatch.c) armed once the game draws
         static bool armed;
-        if (!armed) { armed = true; if (ENV("LARECOMP_WATCH_ADDR")) { extern void watch_arm(void); watch_arm(); } }
+        if (!armed) { armed = true; if (ENV("CEUS_WATCH_ADDR")) { extern void watch_arm(void); watch_arm(); } }
     }
     if (!st.program || !gx || !gy || !gz) return;
     CsProg *cp = compute_program(st.program);
     if (!cp) return;
     if (!cp->ready) { stat_skipped++; return; }
     static int trace = -1;
-    if (trace < 0) trace = getenv("LARECOMP_TRACE_CS") != NULL;
+    if (trace < 0) trace = getenv("CEUS_TRACE_CS") != NULL;
 #define CST(x) do { if (trace) { fprintf(stderr, "[cs] %s\n", x); fflush(stderr); } } while (0)
     CST("end_pass");
     end_pass();
@@ -2660,11 +2660,11 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
                 if (i < 18) { u[0] = (uint32_t)st.ubuf[5][i].addr; u[1] = (uint32_t)(st.ubuf[5][i].addr >> 32); u[2] = (uint32_t)st.ubuf[5][i].size; }
                 uint32_t *e = &drv[(0x310 + 16 * i) / 4];
                 // every slot goes through the snapshot table: inputs the CPU rewrites are read from a copy; a slot the
-                // program writes (BowWow's soft-body state, LARECOMP_SSBO_PROBE=1 shows which) is copied only when its
+                // program writes (BowWow's soft-body state, CEUS_SSBO_PROBE=1 shows which) is copied only when its
                 // pages are shared with CPU-written data, and then its copy holds the GPU's state for good (rs_copy_make)
                 uint64_t sa = st.sbuf[5][i].addr;
                 if (sa) {
-                    static int on = -1, n; if (on < 0) on = ENV("LARECOMP_LOG_BINDS") != NULL;
+                    static int on = -1, n; if (on < 0) on = ENV("CEUS_LOG_BINDS") != NULL;
                     static struct { uint64_t cs, size; int slot; } seen[64]; static int nseen;
                     if (on && n < 64) {
                         uint64_t cs = st.program->stages[5].code_addr; int j = 0;
@@ -2765,10 +2765,10 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
             for (uint64_t k = 0; k < st.ubuf[5][i].size / 4; k++) LOG(" %08x", u[k]); LOG("\n");
         }
     }
-    // (debug) LARECOMP_SSBO_PROBE=1: which storage slots a compute program writes - run synchronously, slot ranges
+    // (debug) CEUS_SSBO_PROBE=1: which storage slots a compute program writes - run synchronously, slot ranges
     // (and the 64 KB after each) hashed before and after; the slots read by it are noted for the CPU-rewrite check
     static int probe = -1;
-    if (probe < 0) probe = ENV("LARECOMP_SSBO_PROBE") != NULL;
+    if (probe < 0) probe = ENV("CEUS_SSBO_PROBE") != NULL;
     uint64_t before[16][2];
     if (probe) {
         for (int i = 0; i < 16; i++) {
@@ -2849,7 +2849,7 @@ static id<MTLBuffer> expand_indices(uint32_t mode, uint32_t count, const void *i
 
 static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
     static uint64_t dump_fs = 1;
-    if (dump_fs == 1) { const char *e = getenv("LARECOMP_DUMP_UBO"); dump_fs = e ? strtoull(e, NULL, 16) : 0; }
+    if (dump_fs == 1) { const char *e = getenv("CEUS_DUMP_UBO"); dump_fs = e ? strtoull(e, NULL, 16) : 0; }
     if (dump_fs && st.program && st.program->stages[1].code_addr == dump_fs) {
         for (int i = 0; i < 18; i++) {
             if (!st.ubuf[1][i].addr) continue;
@@ -2859,8 +2859,8 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
             LOG("\n");
         }
     }
-    static int dump_vs = -1;  // LARECOMP_DUMP_VSUBO: every vertex-stage UBO (first 48 floats) of debug-frame draws
-    if (dump_vs < 0) dump_vs = getenv("LARECOMP_DUMP_VSUBO") != NULL;
+    static int dump_vs = -1;  // CEUS_DUMP_VSUBO: every vertex-stage UBO (first 48 floats) of debug-frame draws
+    if (dump_vs < 0) dump_vs = getenv("CEUS_DUMP_VSUBO") != NULL;
     for (int i = 0; dump_vs && i < 18; i++) {
         if (!st.ubuf[0][i].addr) continue;
         const float *f = (const float *)(uintptr_t)st.ubuf[0][i].addr;
@@ -3083,7 +3083,7 @@ static void draw(CmdRec *r, bool indexed) {
     static bool logged_modes;
     if (!logged_modes) {
         logged_modes = true;
-        const char *cb = getenv("LARECOMP_CBUF_BASE"), *tb = getenv("LARECOMP_TEX_BASE");
+        const char *cb = getenv("CEUS_CBUF_BASE"), *tb = getenv("CEUS_TEX_BASE");
         if (cb) cbuf_base = atoi(cb);
         if (tb) tex_base = atoi(tb);
     }
@@ -3123,14 +3123,14 @@ static void draw(CmdRec *r, bool indexed) {
             last_hash = fs ? hmix(1469598103934665603ull, (const void *)(uintptr_t)(fs + 0x30), 0x200) : 0;
         }
         static uint64_t log_hash = 1;
-        if (log_hash == 1) log_hash = getenv("LARECOMP_LOG_FSHASH") ? 0 : 2;
+        if (log_hash == 1) log_hash = getenv("CEUS_LOG_FSHASH") ? 0 : 2;
         if (!log_hash && g_debug_frame) LOG("[fshash] fs=%llx hash %016llx\n", fs, last_hash);
-        {   // LARECOMP_SKIP_FSHASH=h1,h2,...: drop draws using these fragment shaders (find which draw makes what)
+        {   // CEUS_SKIP_FSHASH=h1,h2,...: drop draws using these fragment shaders (find which draw makes what)
             static uint64_t skip[16];
             static int nskip = -1;
             if (nskip < 0) {
                 nskip = 0;
-                for (const char *p = getenv("LARECOMP_SKIP_FSHASH"); p && *p && nskip < 16;) {
+                for (const char *p = getenv("CEUS_SKIP_FSHASH"); p && *p && nskip < 16;) {
                     skip[nskip++] = strtoull(p, (char **)&p, 16);
                     while (*p == ',') p++;
                 }
@@ -3144,7 +3144,7 @@ static void draw(CmdRec *r, bool indexed) {
         if (last_hash) widescreen_backdrop_seen(last_hash);
         extern void widescreen_scene_ubo(const float *u, uint64_t size);  // (the camera's view-projection)
         if (st.ubuf[0][5].addr) widescreen_scene_ubo((const float *)(uintptr_t)st.ubuf[0][5].addr, st.ubuf[0][5].size);
-        if (last_hash == 0x71fe31bbf03c3515ull && getenv("LARECOMP_LOG_INDOOR")) {
+        if (last_hash == 0x71fe31bbf03c3515ull && getenv("CEUS_LOG_INDOOR")) {
             static uint64_t lf;
             extern uint64_t renderer_present_count(void);
             if (renderer_present_count() != lf) {
@@ -3157,9 +3157,9 @@ static void draw(CmdRec *r, bool indexed) {
         }
     }
     static int log_rt_w = -1, log_rt_h;
-    if (log_rt_w < 0) { const char *e = getenv("LARECOMP_LOG_RT"); log_rt_w = 0; if (e) sscanf(e, "%dx%d", &log_rt_w, &log_rt_h); }
+    if (log_rt_w < 0) { const char *e = getenv("CEUS_LOG_RT"); log_rt_w = 0; if (e) sscanf(e, "%dx%d", &log_rt_w, &log_rt_h); }
     static uint64_t log_rt_addr = 1;
-    if (log_rt_addr == 1) { const char *e = getenv("LARECOMP_LOG_RT_ADDR"); log_rt_addr = e ? strtoull(e, NULL, 16) : 0; }
+    if (log_rt_addr == 1) { const char *e = getenv("CEUS_LOG_RT_ADDR"); log_rt_addr = e ? strtoull(e, NULL, 16) : 0; }
     bool addr_hit = false;
     for (int i = 0; log_rt_addr && i < st.rt.ncolor; i++)
         if (st.rt.color[i] && st.rt.color[i]->addr <= log_rt_addr + 0x40000 && st.rt.color[i]->addr + 0x40000 >= log_rt_addr) addr_hit = true;
@@ -3230,7 +3230,7 @@ static void draw(CmdRec *r, bool indexed) {
             NSString *k = [pk copy];
             double t0 = now_ms();
             static dispatch_queue_t pq;  // (off the render thread; through the binary archive)
-            if (!pq) pq = dispatch_queue_create("larecomp.pipelines", DISPATCH_QUEUE_CONCURRENT);
+            if (!pq) pq = dispatch_queue_create("ceus.pipelines", DISPATCH_QUEUE_CONCURRENT);
             dispatch_async(pq, ^{
                 NSError *e = nil;
                 id<MTLRenderPipelineState> ps = archive_render_pipeline(pd, &e);
@@ -3254,16 +3254,16 @@ static void draw(CmdRec *r, bool indexed) {
     // Decal colour passes (issue #52): the game draws floor decals twice with the same negative polygon offset - a
     // depth pre-pass, then the colour pass with depth test EQUAL and no depth writes. An M4 (macOS 26.4) lands the two
     // passes' biased depths a hair apart, so EQUAL failed: black decals. Those colour passes run as LESS_EQUAL with
-    // LARECOMP_BIAS_HW_SCALE times the game's offset (default 2) plus LARECOMP_BIAS_HW_EPS units (default 4): on or in
+    // CEUS_BIAS_HW_SCALE times the game's offset (default 2) plus CEUS_BIAS_HW_EPS units (default 4): on or in
     // front of their pre-pass. The margin is what the decal's colour may show through: anything in front of the decal
     // by less than it. Key Cavern's entrance threshold (a slab just above the floor's border decal) showed it from
     // 64 units / 4x the offset on; 256 units (the first try) drew the border over the slab. SCALE=1 EPS=0: as before.
-    static int nobias = -1;  // LARECOMP_NO_DEPTH_BIAS: ignore the game's polygon offset (A/B tests)
-    if (nobias < 0) nobias = getenv("LARECOMP_NO_DEPTH_BIAS") != NULL;
+    static int nobias = -1;  // CEUS_NO_DEPTH_BIAS: ignore the game's polygon offset (A/B tests)
+    if (nobias < 0) nobias = getenv("CEUS_NO_DEPTH_BIAS") != NULL;
     static float hw_scale = -1, hw_eps;
     if (hw_scale < 0) {
-        hw_scale = getenv("LARECOMP_BIAS_HW_SCALE") ? fmaxf(1, (float)atof(getenv("LARECOMP_BIAS_HW_SCALE"))) : 2;
-        hw_eps = getenv("LARECOMP_BIAS_HW_EPS") ? fmaxf(0, (float)atof(getenv("LARECOMP_BIAS_HW_EPS"))) : 4;
+        hw_scale = getenv("CEUS_BIAS_HW_SCALE") ? fmaxf(1, (float)atof(getenv("CEUS_BIAS_HW_SCALE"))) : 2;
+        hw_eps = getenv("CEUS_BIAS_HW_EPS") ? fmaxf(0, (float)atof(getenv("CEUS_BIAS_HW_EPS"))) : 4;
     }
     bool decal_le = (hw_scale > 1 || hw_eps > 0) && (st.poly[3] & 4) && !nobias &&
                     (st.poly_offset[0] < 0 || st.poly_offset[1] < 0) && st.ds[0] && !st.ds[1] && st.ds[2] == 3;
@@ -3282,7 +3282,7 @@ static void draw(CmdRec *r, bool indexed) {
     if (!dss) {
         MTLDepthStencilDescriptor *dd = [MTLDepthStencilDescriptor new];
         static int nodt = -1;
-        if (nodt < 0) nodt = getenv("LARECOMP_NO_DEPTH_TEST") != NULL;
+        if (nodt < 0) nodt = getenv("CEUS_NO_DEPTH_TEST") != NULL;
         if (st.ds[0] && !nodt) {
             dd.depthCompareFunction = decal_le ? MTLCompareFunctionLessEqual : compare_fn(st.ds[2]);
             dd.depthWriteEnabled = st.ds[1] != 0;
@@ -3328,7 +3328,7 @@ static void draw(CmdRec *r, bool indexed) {
             f[2] *= hw_scale;
         }
         static int nlog;
-        if ((st.poly[3] & 4) && nlog < 3 && getenv("LARECOMP_LOG_BIAS")) { nlog++; LOG("[bias] factor %g units %g clamp %g\n", st.poly_offset[0], st.poly_offset[1], st.poly_offset[2]); }
+        if ((st.poly[3] & 4) && nlog < 3 && getenv("CEUS_LOG_BIAS")) { nlog++; LOG("[bias] factor %g units %g clamp %g\n", st.poly_offset[0], st.poly_offset[1], st.poly_offset[2]); }
         if (memcmp(f, last, sizeof f) || enc != last_bias_enc) {
             [enc setDepthBias:f[1] slopeScale:f[0] clamp:f[2]];
             memcpy(last, f, sizeof f);
@@ -3341,11 +3341,11 @@ static void draw(CmdRec *r, bool indexed) {
     // resources
     bind_cbufs(0, pr->vi);
     bind_cbufs(1, pr->fi);
-    // (debug, LARECOMP_LOG_BINDS) shaders loading global memory read through pointers in their uniform buffers: note
+    // (debug, CEUS_LOG_BINDS) shaders loading global memory read through pointers in their uniform buffers: note
     // 4 KB at each heap pointer found in the bound uniforms, to see whether the game rewrites that data per frame
     if (pr->vi->uses_gmem || pr->fi->uses_gmem) {
         static int on = -1;
-        if (on < 0) on = ENV("LARECOMP_LOG_BINDS") != NULL;
+        if (on < 0) on = ENV("CEUS_LOG_BINDS") != NULL;
         if (on) {
             for (int stage = 0; stage < 2; stage++) {
                 ShaderInfo *si = stage ? pr->fi : pr->vi;
@@ -3410,8 +3410,8 @@ static void draw(CmdRec *r, bool indexed) {
         }
         bool composite = reads_scene || fade_fill || (fullscreen_fill && wide_frame == renderer_exec_frame());
         if (!composite) wide_frame = ~0ull;
-        static int log_fills = -1;  // LARECOMP_LOG_FILLS: every full-screen untextured fill (fs hash, colour cbuf, decision)
-        if (log_fills < 0) log_fills = getenv("LARECOMP_LOG_FILLS") != NULL;
+        static int log_fills = -1;  // CEUS_LOG_FILLS: every full-screen untextured fill (fs hash, colour cbuf, decision)
+        if (log_fills < 0) log_fills = getenv("CEUS_LOG_FILLS") != NULL;
         if (log_fills && fullscreen_fill) {
             static uint64_t lastf; static int nthis;
             uint64_t f = renderer_present_count();
@@ -3423,7 +3423,7 @@ static void draw(CmdRec *r, bool indexed) {
                     c ? c[4] : -1, c ? c[5] : -1, c ? c[6] : -1, c ? c[7] : -1);
             }
         }
-        if (g_debug_frame && getenv("LARECOMP_LOG_UI")) {
+        if (g_debug_frame && getenv("CEUS_LOG_UI")) {
             LOG("[ui2] fs=%llx count %llu ntex %d reads_scene %d fill %d quad %d -> %d |", st.program->stages[1].code_addr, r->x[2],
                 pr->fi->ntex, reads_scene, fullscreen_fill, fullscreen_quad, composite);
             for (int i = 0; i < pr->fi->ntex && i < 4; i++)
@@ -3463,7 +3463,7 @@ static void draw(CmdRec *r, bool indexed) {
         extern void pot_item_draw(float *m);                                                 // (runtime/hle/pot_glow.c)
         pot_item_draw((float *)(uintptr_t)st.ubuf[0][2].addr);
     }
-    if (ENV("LARECOMP_POT_PROBE") && st.ubuf[0][2].addr && st.ubuf[0][2].size >= 48) {  // (debug: bush / pot draws)
+    if (ENV("CEUS_POT_PROBE") && st.ubuf[0][2].addr && st.ubuf[0][2].size >= 48) {  // (debug: bush / pot draws)
         extern void pot_probe(const float *m, bool tintable, uint64_t mesh, uint32_t inst);
         uint32_t ninst = indexed ? (uint32_t)r->x[6] : (uint32_t)r->x[4];
         pot_probe((const float *)(uintptr_t)st.ubuf[0][2].addr, pr->fi->uses_tint, st.vbuf[0].addr, ninst);
@@ -3493,11 +3493,11 @@ static void draw(CmdRec *r, bool indexed) {
                 }
         }
     }
-    {  // LARECOMP_LOG_RECOLOUR_AT=<frame>[,<frame>...] (test): each draw of those frames sampling a recognised
-       // texture (LARECOMP_RECOLOUR_NAMES=1: any of the overworld's), and the class it is tinted with
+    {  // CEUS_LOG_RECOLOUR_AT=<frame>[,<frame>...] (test): each draw of those frames sampling a recognised
+       // texture (CEUS_RECOLOUR_NAMES=1: any of the overworld's), and the class it is tinted with
         static const char *at;
         static int init;
-        if (!init) init = 1, at = getenv("LARECOMP_LOG_RECOLOUR_AT");
+        if (!init) init = 1, at = getenv("CEUS_LOG_RECOLOUR_AT");
         extern uint64_t renderer_exec_frame(void);
         if (at && draw_recolour_names[0]) {
             long f = (long)renderer_exec_frame();
@@ -3512,11 +3512,11 @@ static void draw(CmdRec *r, bool indexed) {
     if (pr->fi->uses_tint) {  // per-draw highlight tint (golden unchecked pots, runtime/hle/pot_glow.c)
         float tint[RECOLOUR_TINT_FLOATS] = {0};
         recolour_tint_draw(draw_recolour, tint);  // (Cosmetics; the highlights below win)
-        {   // LARECOMP_RECOLOUR_FLASH=<text> (test, Metal): draws sampling a recognised texture whose name has <text>
-            // (LARECOMP_RECOLOUR_NAMES=1: any overworld map) turn magenta - which objects a texture is on
+        {   // CEUS_RECOLOUR_FLASH=<text> (test, Metal): draws sampling a recognised texture whose name has <text>
+            // (CEUS_RECOLOUR_NAMES=1: any overworld map) turn magenta - which objects a texture is on
             static const char *fl;
             static int init;
-            if (!init) init = 1, fl = getenv("LARECOMP_RECOLOUR_FLASH");
+            if (!init) init = 1, fl = getenv("CEUS_RECOLOUR_FLASH");
             if (fl && strstr(draw_recolour_names, fl)) {
                 memset(tint, 0, sizeof tint);
                 recolour_pack(tint, 0.83f, 4.0f, 1.0f, 0.0f, 0.5f, 0.0f, 0.0f);
@@ -3736,8 +3736,8 @@ static id<MTLTexture> copy_raw_view(id<MTLTexture> t) {
 
 static void draw_copy(id<MTLTexture> s, int sx0, int sy0, int sw, int sh, id<MTLTexture> d, int dx0, int dy0, int dw, int dh,
                       bool linear) {
-    static int raw = -1;  // LARECOMP_COPY_RAW_SRGB: copies move values unchanged (no sRGB decode/encode on either side)
-    if (raw < 0) raw = getenv("LARECOMP_COPY_RAW_SRGB") != NULL;
+    static int raw = -1;  // CEUS_COPY_RAW_SRGB: copies move values unchanged (no sRGB decode/encode on either side)
+    if (raw < 0) raw = getenv("CEUS_COPY_RAW_SRGB") != NULL;
     if (raw) { s = copy_raw_view(s); d = copy_raw_view(d); }
     MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
     rp.colorAttachments[0].texture = d;
@@ -3787,7 +3787,7 @@ static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     if (!fi || !fi->bpb) return;
     {
         static int nlog;
-        if (nlog++ < 12 || getenv("LARECOMP_LOG_READBACK"))
+        if (nlog++ < 12 || getenv("CEUS_LOG_READBACK"))
             LOG("[readback] tex %ux%u f%#x level %d region %d,%d %dx%d -> %llx row %llu\n", t->width, t->height,
                 t->format, level, rg[0], rg[1], rg[3], rg[4], dst, row);
     }
@@ -3851,7 +3851,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     int sw = sr[3] ? (int)lroundf(sr[3] * ssx) : (int)lroundf(st_->width * ssx), sh = sr[4] ? (int)lroundf(sr[4] * ssy) : (int)lroundf(st_->height * ssy);
     int dw = dr[3] ? (int)lroundf(dr[3] * dsx) : (int)lroundf(dt->width * dsx), dh = dr[4] ? (int)lroundf(dr[4] * dsy) : (int)lroundf(dt->height * dsy);
     static int no_depth_scale = -1;
-    if (no_depth_scale < 0) no_depth_scale = getenv("LARECOMP_NO_DEPTH_SCALE") != NULL;
+    if (no_depth_scale < 0) no_depth_scale = getenv("CEUS_NO_DEPTH_SCALE") != NULL;
     if (!no_depth_scale && renderer_format_is_depth(dt->format) && (sw != dw || sh != dh) && s.sampleCount == 1 && dt->format != 0x31) {
         // scaled depth copy (the game builds its depth pyramid this way): draw, writing fragment depth
         MTLRenderPassDescriptor *drp = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -3904,7 +3904,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
         [e endEncoding];
         stat_passes++;
         static int dbgc = -1;
-        if (dbgc < 0) dbgc = getenv("LARECOMP_DEBUG_DEPTHCOPY") != NULL;
+        if (dbgc < 0) dbgc = getenv("CEUS_DEBUG_DEPTHCOPY") != NULL;
         if (dbgc) {
             static int nlog;
             if (nlog++ < 6) {
@@ -4011,7 +4011,7 @@ static void exec_list(uint64_t handle, int depth) {
             st.rt.has_dview = rt->has_dview;
             bool same = rt_same(&old, &st.rt);
             static int dedup = -1;
-            if (dedup < 0) { const char *e = ENV("LARECOMP_MTL_RT_DEDUP"); dedup = !e || atoi(e); }
+            if (dedup < 0) { const char *e = ENV("CEUS_MTL_RT_DEDUP"); dedup = !e || atoi(e); }
             if (dedup && same && enc && !st.rt_dirty) break;  // the targets already bound: the pass goes on
             if (!td_defer_on() && !(dedup && same)) {  // (off mode: the old targets' recorded clears become passes now)
                 RtState new = st.rt;
@@ -4048,8 +4048,8 @@ static void exec_list(uint64_t handle, int depth) {
         case CMD_CLEAR_COLOR: {
             snap_reason = "clear-color"; snapshots_invalidate(NULL);
             int index = (int)r->x[0];
-            static int log_clears = -1;  // LARECOMP_LOG_CLEARS: every colour clear (frame, target size, mask, scissor)
-            if (log_clears < 0) log_clears = getenv("LARECOMP_LOG_CLEARS") != NULL;
+            static int log_clears = -1;  // CEUS_LOG_CLEARS: every colour clear (frame, target size, mask, scissor)
+            if (log_clears < 0) log_clears = getenv("CEUS_LOG_CLEARS") != NULL;
             if (log_clears && index < st.rt.ncolor && st.rt.color[index])
                 LOG("[cclear] frame %llu idx %d %ux%u f%#x mask %#x scissor %d,%d %dx%d\n", (unsigned long long)renderer_present_count(),
                     index, st.rt.color[index]->width, st.rt.color[index]->height, st.rt.color[index]->format, (uint32_t)r->x[2],
@@ -4069,7 +4069,7 @@ static void exec_list(uint64_t handle, int depth) {
             snap_reason = "clear-texture"; snapshots_invalidate(NULL);
             {   // the whole texture, every channel, not a target of the open pass: recorded for its next pass
                 static int on = -1;
-                if (on < 0) { const char *e = ENV("LARECOMP_MTL_LOAD_CLEAR"); on = !e || atoi(e); }
+                if (on < 0) { const char *e = ENV("CEUS_MTL_LOAD_CLEAR"); on = !e || atoi(e); }
                 const int32_t *rg = ct->region;
                 bool whole = rg[3] <= 0 || rg[4] <= 0 || (rg[0] == 0 && rg[1] == 0 && rg[3] >= (int32_t)t->width && rg[4] >= (int32_t)t->height);
                 bool open_here = enc && !st.rt_dirty && (st.rt.depth == t || (st.rt.ncolor > 0 && st.rt.color[0] == t) || (st.rt.ncolor > 1 && st.rt.color[1] == t) ||
@@ -4162,7 +4162,7 @@ static void exec_list(uint64_t handle, int depth) {
         case CMD_FENCE_SYNC: {
             // The CPU may read GPU-written memory (compute results) once the fence is signaled.
             static int fence_flush = -1;
-            if (fence_flush < 0) fence_flush = getenv("LARECOMP_FENCE_FLUSH") ? 1 : 0;
+            if (fence_flush < 0) fence_flush = getenv("CEUS_FENCE_FLUSH") ? 1 : 0;
             if (fence_flush) renderer_flush();
             extern void nvn_sync_set_seq(uint64_t guest, uint64_t seq);
             if (r->x[1]) nvn_sync_set_seq(r->x[1], renderer_fence_seq());
@@ -4176,7 +4176,7 @@ static void exec_list(uint64_t handle, int depth) {
             // (Switch GPU ticks, 614.4 MHz: the game converts the difference to ns itself - see the Vulkan exec.c)
             if (!out) break;
             static int gpu = -1;
-            if (gpu < 0) gpu = !(getenv("LARECOMP_MTL_COUNTER") && !strcmp(getenv("LARECOMP_MTL_COUNTER"), "cpu"));
+            if (gpu < 0) gpu = !(getenv("CEUS_MTL_COUNTER") && !strcmp(getenv("CEUS_MTL_COUNTER"), "cpu"));
             static uint64_t *prev_out;  // (frame pacing: the pair's start)
             out[0] = 0;
             uint64_t now_ticks = ns_to_gpu_ticks(plat_now_ns());
@@ -4213,7 +4213,7 @@ static void exec_list(uint64_t handle, int depth) {
         case CMD_COPY_BUFFER_TO_TEXTURE: copy_buffer_to_texture(r->x[0], x); break;
         case CMD_COPY_TEXTURE_TO_BUFFER: copy_texture_to_buffer(x, r->x[3]); break;
         case CMD_COPY_BUFFER_TO_BUFFER:
-            { static int nlog; if (nlog++ < 40 && ENV("LARECOMP_LOG_BINDS")) LOG("[copybuf] frame %llu %llx -> %llx %llu bytes\n", (unsigned long long)renderer_exec_frame(), r->x[0], r->x[1], r->x[2]); }
+            { static int nlog; if (nlog++ < 40 && ENV("CEUS_LOG_BINDS")) LOG("[copybuf] frame %llu %llx -> %llx %llu bytes\n", (unsigned long long)renderer_exec_frame(), r->x[0], r->x[1], r->x[2]); }
             renderer_flush();
             memmove((void *)(uintptr_t)r->x[1], (void *)(uintptr_t)r->x[0], r->x[2]);
             break;
@@ -4246,7 +4246,7 @@ bool renderer_prepare_begin(void) {
     }
     pthread_mutex_unlock(&g_prep_lock);
     if (!g_prep_queue) {
-        g_prep_queue = dispatch_queue_create("larecomp.prepare", DISPATCH_QUEUE_CONCURRENT);
+        g_prep_queue = dispatch_queue_create("ceus.prepare", DISPATCH_QUEUE_CONCURRENT);
         long n = (long)NSProcessInfo.processInfo.activeProcessorCount - 2;
         g_prep_slots = dispatch_semaphore_create(n < 2 ? 2 : n > 12 ? 12 : n);
     }
@@ -4367,7 +4367,7 @@ void backend_execute(uint64_t handle) {
     @autoreleasepool {
         exec_list(handle, 0);
         static int sync_submit = -1;
-        if (sync_submit < 0) sync_submit = getenv("LARECOMP_SYNC_SUBMIT") ? 1 : 0;
+        if (sync_submit < 0) sync_submit = getenv("CEUS_SYNC_SUBMIT") ? 1 : 0;
         if (sync_submit) renderer_flush();  // old behaviour: finish the GPU work before returning
         else renderer_submit();  // the guest fences (nvnSyncWait) before reusing memory the GPU reads
         if (counters_want_next()) {  // (a timing counter ended the list: its buffer after it, empty)

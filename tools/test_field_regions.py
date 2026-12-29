@@ -6,7 +6,7 @@
                                                        + every bush / dig check of the game resolves to a reviewed
                                                          region, its logic entry, hint area and tracker place agree;
                                                          a generated seed's logic.json / tracker.tsv / hint_steps.json
-                                                         agree with the table (LARECOMP_ROMFS works as <romfs> too)
+                                                         agree with the table (CEUS_ROMFS works as <romfs> too)
 """
 import json
 import os
@@ -217,7 +217,7 @@ def test_seed(seed_dir, bl, dl, zones):
 
 if __name__ == '__main__':
     test_table()
-    romfs = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('LARECOMP_ROMFS')
+    romfs = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('CEUS_ROMFS')
     if romfs:
         test_game(os.path.abspath(romfs), sys.argv[2:])
     else:

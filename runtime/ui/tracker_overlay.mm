@@ -87,17 +87,17 @@ extern "C" void rt_map_page_tick(Cpu *c) {
     map_page_takeover(c->x[0]);
     map_snapshot(c->x[0]);
 }
-extern "C" uint64_t tracker_map_obj(void) { return g_map_obj; }  // (LARECOMP_PANE_SCAN addr 2)
+extern "C" uint64_t tracker_map_obj(void) { return g_map_obj; }  // (CEUS_PANE_SCAN addr 2)
 extern "C" void rt_map_page_end(Cpu *c) {  // (the update's epilogue: its layout for this frame is done)
     (void)c;
     map_page_takeover(g_map_obj);
     map_snapshot(g_map_obj);
 }
-// LARECOMP_MAP_DUMP=<frame>[,<frame>...]: save the map page object (0x4000 bytes) to build/mapobj_<frame>.bin (RE)
+// CEUS_MAP_DUMP=<frame>[,<frame>...]: save the map page object (0x4000 bytes) to build/mapobj_<frame>.bin (RE)
 static void map_debug_dump(uint64_t f) {
     static char spec[256];
     static int init;
-    if (!init) { init = 1; const char *e = getenv("LARECOMP_MAP_DUMP"); if (e) snprintf(spec, sizeof spec, "%s", e); }
+    if (!init) { init = 1; const char *e = getenv("CEUS_MAP_DUMP"); if (e) snprintf(spec, sizeof spec, "%s", e); }
     if (!spec[0]) return;
     char tmp[256];
     snprintf(tmp, sizeof tmp, "%s", spec);
@@ -542,7 +542,7 @@ static void solve_costs(void) {
 static std::string needs_text(int check, ImFont *font, float max_w);
 static std::vector<int> g_status;  // per check
 static void debug_dump(void) {
-    if (!ENV("LARECOMP_LOG_TRACKER")) return;
+    if (!ENV("CEUS_LOG_TRACKER")) return;
     for (size_t i = 0; i < g_checks.size() && i < g_status.size(); i++)
         LOG("[tracker] %-28s %-6s st %d %s\n", g_checks[i].name.c_str(), g_checks[i].dungeon.c_str(), g_status[i],
             g_status[i] == 2 ? needs_text((int)i, nullptr, 0).c_str() : "");
@@ -707,11 +707,11 @@ extern "C" uint64_t tracker_map_input(uint64_t b, int32_t st[4]) {
 }
 
 // ---- the map page's layout panes (ui2d: name at +0xB0, translate +0x30/+0x34, flags at +0x58 with bit 0 = visible;
-// found with LARECOMP_PANE_SCAN=<frame>:2):
+// found with CEUS_PANE_SCAN=<frame>:2):
 //   L_MapCursor_00  the game's cursor with its place-name box   } hidden while the tracker drives: in the page's update
 //   L_Operation_00  its button hints (Memories, Pin, Zoom...)   } epilogue (MAP_PAGE_END_SITE), restored on hand-back.
 //   W_Cursor_00     the cursor's yellow corner brackets (3 such panes on the page; all are switched off)
-//                   L_MapCursor_00 is moved off the page, the others switched off (found with LARECOMP_TRACKER_CYCLE)
+//                   L_MapCursor_00 is moved off the page, the others switched off (found with CEUS_TRACKER_CYCLE)
 //   T_MapName_NN    the place names on the island (datasheet UiFieldMapLocationName mId NN): our area bullets sit
 //                   beside them; translate = position in the map core (origin = page centre, y up)
 // The panes are found once per opening, breadth first over the page object's pointers.
@@ -765,14 +765,14 @@ static bool pane_ok(int k) {
     return p && !strcmp((const char *)(uintptr_t)(p + 0xB0), g_pane_names[k]);
 }
 
-// LARECOMP_TRACKER_CYCLE=<pane>,<pane>,... (test): from 100 frames after the map opens, every 40 frames the next pane in
+// CEUS_TRACKER_CYCLE=<pane>,<pane>,... (test): from 100 frames after the map opens, every 40 frames the next pane in
 // the list is switched off (bit 0 of +0x58, every frame), to see which of the page's panes draws what
 static void cycle_test(uint64_t obj) {
     static char buf[1024], *names[64];
     static int n = -1;
     if (n < 0) {
         n = 0;
-        const char *e = getenv("LARECOMP_TRACKER_CYCLE");
+        const char *e = getenv("CEUS_TRACKER_CYCLE");
         if (e) {
             snprintf(buf, sizeof buf, "%s", e);
             for (char *t = strtok(buf, ","); t && n < 64; t = strtok(NULL, ",")) names[n++] = t;
@@ -875,7 +875,7 @@ static void map_page_takeover(uint64_t obj) {
 
 // ---- the dungeon map page (tools/patches.py DGN_MAP_SITE / DGN_MAP_END_SITE, runtime/ui/chaos_overlay.mm): while the
 // tracker drives it, the page's cursor brackets (W_Cursor_00) and its button bar (L_Operation_00) are switched off the
-// same way, found breadth first from the page object (LARECOMP_PANE_SCAN=<frame>:1 lists its panes)
+// same way, found breadth first from the page object (CEUS_PANE_SCAN=<frame>:1 lists its panes)
 namespace {
 struct DgnHide {
     uint64_t obj = 0, ops = 0;

@@ -147,9 +147,9 @@ static std::vector<uint8_t> resample(Img &s, int size, int *ow, int *oh) {
     return out;
 }
 
-// LARECOMP_TRIFORCE_ICON_DUMP=<prefix> (test): each texture as made, raw RGBA8 (<prefix>_<w>x<h>.rgba)
+// CEUS_TRIFORCE_ICON_DUMP=<prefix> (test): each texture as made, raw RGBA8 (<prefix>_<w>x<h>.rgba)
 static void dump(const std::vector<uint8_t> &rgba, int w, int h) {
-    const char *pre = getenv("LARECOMP_TRIFORCE_ICON_DUMP");
+    const char *pre = getenv("CEUS_TRIFORCE_ICON_DUMP");
     if (!pre) return;
     char p[1024];
     snprintf(p, sizeof p, "%s_%dx%d.rgba", pre, w, h);

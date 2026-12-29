@@ -13,7 +13,7 @@ MOD_TABLES(sdk)
 SUB_TABLES(subsdk0)
 SUB_TABLES(subsdk1)
 
-GAMELIB_EXPORT const GameLibTables *lasgame_tables(void) {
+GAMELIB_EXPORT const GameLibTables *ceusgame_tables(void) {
     static GameLibModule mods[GAMELIB_MAX_MODULES] = {{"main", main_fn_addrs, main_fn_ptrs, &main_fn_count},
                                                       {"sdk", sdk_fn_addrs, sdk_fn_ptrs, &sdk_fn_count}};
     static GameLibTables t = {GAMELIB_ABI, GAMELIB_ID, 2, mods};

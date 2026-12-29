@@ -1,6 +1,7 @@
-// LAS Recomp entry: load modules, set up the kernel, run nn::init::Start on the main thread.
+// Ceus entry: load modules, set up the kernel, run nn::init::Start on the main thread.
 #include <SDL3/SDL.h>
 #include <stdbool.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -63,7 +64,7 @@ static void log_system(void) {
              __builtin_cpu_supports("avx2") ? "yes" : "no", __builtin_cpu_supports("fma") ? "yes" : "no",
              __builtin_cpu_supports("bmi2") ? "yes" : "no", gamelib_old_cpu() ? "v2" : "v3");
 #endif
-    LOG("[system] PokeL-ARecomp %s | %s | CPU: %s (%d threads%s) | RAM %d GB\n", rt_version(), os, cpu,
+    LOG("[system] Ceus %s | %s | CPU: %s (%d threads%s) | RAM %d GB\n", rt_version(), os, cpu,
         SDL_GetNumLogicalCPUCores(), feat, (SDL_GetSystemRAM() + 512) / 1024);
 #ifdef _WIN32
     plat_run_begin();
@@ -97,16 +98,16 @@ static void rtld_fini(Cpu *c) { (void)c; LOG("nnMain returned\n"); }
 
 // Claim the guest address range before anything else can map there. The host allocator places
 // regions at random addresses in the same window; on a collision, re-exec for a fresh layout.
-// LARECOMP_REEXEC_FORCE=1 (test): the first process skips the reservation once and starts again, as when the range is
-// taken (the new process has LARECOMP_REEXEC set and reserves normally).
-#define REEXEC_FORCED "forced by LARECOMP_REEXEC_FORCE"
+// CEUS_REEXEC_FORCE=1 (test): the first process skips the reservation once and starts again, as when the range is
+// taken (the new process has CEUS_REEXEC set and reserves normally).
+#define REEXEC_FORCED "forced by CEUS_REEXEC_FORCE"
 __attribute__((constructor(101))) static void reserve_guest_space(void) {
-    const char *force = getenv("LARECOMP_REEXEC_FORCE");
-    bool forced = force && *force && strcmp(force, "0") && !getenv("LARECOMP_REEXEC");
-    if (forced) setenv("LARECOMP_REEXEC_WHY", REEXEC_FORCED, 1);
+    const char *force = getenv("CEUS_REEXEC_FORCE");
+    bool forced = force && *force && strcmp(force, "0") && !getenv("CEUS_REEXEC");
+    if (forced) setenv("CEUS_REEXEC_WHY", REEXEC_FORCED, 1);
     else if (plat_reserve_guest(GUEST_LO, GUEST_HI)) return;
-    else setenv("LARECOMP_REEXEC_WHY", "", 0);  // (the platform may have said what holds the range; else nothing more)
-    const char *tries = getenv("LARECOMP_REEXEC");
+    else setenv("CEUS_REEXEC_WHY", "", 0);  // (the platform may have said what holds the range; else nothing more)
+    const char *tries = getenv("CEUS_REEXEC");
     int n = tries ? atoi(tries) : 0;
     if (n >= 20) {
         fprintf(stderr, "FATAL: guest address range %llx-%llx is not free\n", GUEST_LO, GUEST_HI);
@@ -114,7 +115,7 @@ __attribute__((constructor(101))) static void reserve_guest_space(void) {
     }
     char buf[16];
     snprintf(buf, sizeof buf, "%d", n + 1);
-    setenv("LARECOMP_REEXEC", buf, 1);
+    setenv("CEUS_REEXEC", buf, 1);
     plat_exec(NULL);
     perror("re-exec");
     exit(1);
@@ -128,27 +129,27 @@ __attribute__((constructor(101))) static void reserve_guest_space(void) {
 // services, HLE features, seed data, audio), empties the kernel, wipes guest memory, and boots again.
 static _Atomic int g_reboot;
 void rt_request_reboot(int kind) {
-    LOG("[reboot] requested (%s)\n", kind == RT_REBOOT_TITLE ? "start screen" : "boot");
+    LOG("[reboot] requested (%s)\n", kind == RT_REBOOT_TITLE ? "Dittobyte Launcher" : "boot");
     g_reboot = kind;
 }
 int rt_reboot_requested(void) { return g_reboot; }
 
-// LARECOMP_REBOOT_AT=<frame>:<seed | vanilla | title>[,...] (test): at that presented frame, switch to the seed /
-// vanilla in place, or go back to the start screen (with LARECOMP_LAUNCHER_AUTOPLAY it plays the saved choice).
+// CEUS_REBOOT_AT=<frame>:<seed | vanilla | title>[,...] (test): at that presented frame, switch to the seed /
+// vanilla in place, or return to the launcher.
 // Frames count on across reboots. Called by the presenter every frame.
 void reboot_test_frame(uint64_t frame) {
     static const char *next;
     static int init;
-    if (!init) { init = 1; next = getenv("LARECOMP_REBOOT_AT"); }
+    if (!init) { init = 1; next = getenv("CEUS_REBOOT_AT"); }
     long at;
     char what[128];
     if (!next || !*next || sscanf(next, "%ld:%127[^,]", &at, what) != 2 || (long)frame < at) return;
     next = strchr(next, ',');
     if (next) next++;
     if (!strcmp(what, "title")) { rt_request_reboot(RT_REBOOT_TITLE); return; }
-    // (a test run: the next boot's seed without saving it - larecomp.ini is the player's choice)
+    // (a test run: the next boot's seed without saving it - ceus.ini is the player's choice)
     strlcpy(g_settings.rando_seed, strcmp(what, "vanilla") ? what : "", sizeof g_settings.rando_seed);
-    unsetenv("LARECOMP_RANDO_SEED");
+    unsetenv("CEUS_RANDO_SEED");
     rt_request_reboot(RT_REBOOT_GAME);
 }
 
@@ -203,9 +204,10 @@ static void boot(const char *root) {
     {   // the window and graphics device first (normally made by the start screen or ui_run), so the guest heap can be
         // the driver's memory before any game thread runs (runtime/nvn/vulkan/exec.c backend_guest_heap_prepare)
         extern void ui_window_init(void);
-        extern void backend_guest_heap_prepare(void);
+        extern void backend_guest_heap_prepare(bool uses_heap_window);
         ui_window_init();
-        backend_guest_heap_prepare();
+        // The program ID in g_game_is_la is not set until after kernel_init.
+        backend_guest_heap_prepare(game_files_are_la(root));
     }
 #endif
     char why[512];
@@ -234,7 +236,9 @@ static void boot(const char *root) {
         fclose(f);
     }
     g_game_is_la = g_program_id == 0x01006BB00C6F0000ull;
-    if (!g_game_is_la) LOG("[pla] Pokémon Legends: Arceus native runtime active\n");
+    if (!g_game_is_la) LOG("[ceus] Pokémon Legends: Arceus native runtime active\n");
+    if (!g_game_is_la) { extern void ceus_cheats_boot(void); ceus_cheats_boot(); }  // (runtime/ceus_cheats.c: code cheats' writes in the image)
+    { extern void discord_presence_start(void); discord_presence_start(); }  // (runtime/discord_presence.c: its own thread)
     LOG("main thread: prio %d, stack 0x%x, program 0x%016llx\n", prio, stack_size, (unsigned long long)g_program_id);
 
     // nn::init::Start(thread_handle, args_region, init_sdk, init_main); newer SDKs (19: Pokémon Legends Z-A) add a
@@ -251,11 +255,11 @@ static void boot(const char *root) {
 
 // The log's first line after the log's own: this build and the machine, for bug reports. Nothing that identifies the
 // player (platform.h plat_system_info). Once per session: a restart of this process (the start screen re-executing
-// itself for the game) appends to the same log and inherits LASRECOMP_INFO_LOGGED.
+// itself for the game) appends to the same log and inherits CEUS_INFO_LOGGED.
 static void log_startup_info(void) {
-    if (getenv("LASRECOMP_INFO_LOGGED")) return;
-    setenv("LASRECOMP_INFO_LOGGED", "1", 1);
-    extern const char *larecomp_version(void);  // runtime/ui/launcher.mm
+    if (getenv("CEUS_INFO_LOGGED")) return;
+    setenv("CEUS_INFO_LOGGED", "1", 1);
+    extern const char *ceus_version(void);  // runtime/ui/launcher.mm
     PlatSysInfo si = {0};
     plat_system_info(&si);
     char cores[96] = "";
@@ -268,16 +272,105 @@ static void log_startup_info(void) {
     char ram[32] = "RAM unknown";
     if (si.ram && tenths % 10) snprintf(ram, sizeof ram, "%llu.%llu GB RAM", tenths / 10, tenths % 10);
     else if (si.ram) snprintf(ram, sizeof ram, "%llu GB RAM", tenths / 10);
-    fprintf(stderr, "[info] PokeL-ARecomp %s, %s, %s%s, %s%s%s\n", larecomp_version(), si.os[0] ? si.os : "unknown OS",
+    fprintf(stderr, "[info] Ceus %s, %s, %s%s, %s%s%s\n", ceus_version(), si.os[0] ? si.os : "unknown OS",
             si.cpu[0] ? si.cpu : "unknown CPU", cores, ram, si.package ? ", " : "", si.package ? si.package : "");
 }
 
+// A direct launch hands control to Dittobyte. Never search the current directory or PATH.
+static bool start_launcher(const char *path) {
+    if (!path) return false;
+#ifdef _WIN32
+    if (!SDL_isalpha(path[0]) || path[1] != ':' || (path[2] != '\\' && path[2] != '/')) return false;
+#else
+    if (path[0] != '/') return false;
+#endif
+    const char *args[] = {path, NULL};
+    SDL_Process *launcher = SDL_CreateProcess(args, false);
+    if (!launcher) return false;
+    SDL_DestroyProcess(launcher);
+    return true;
+}
+
+static int open_launcher(void) {
+    if (start_launcher(getenv("CEUS_LAUNCHER"))) return 0;
+    char path[4096] = "";
+#ifdef _WIN32
+    const char *name = "Recompia.exe";
+    if (!plat_exe_path(path, sizeof path)) path[0] = 0;
+    char *sep = strrchr(path, '\\');
+#else
+    const char *name = "Recompia.AppImage";
+    const char *app = getenv("APPIMAGE");
+    if (app && *app == '/') SDL_strlcpy(path, app, sizeof path);
+    else if (!plat_exe_path(path, sizeof path)) path[0] = 0;
+    char *sep = strrchr(path, '/');
+#endif
+    if (sep) {
+        // Dittobyte refreshes the marker alongside this executable when it moves or installs an update.
+        sep[1] = 0;
+        if (SDL_strlcat(path, "Dittobyte.path", sizeof path) < sizeof path) {
+            FILE *f = fopen(path, "rb");
+            if (f) {
+                char target[4096];
+                size_t n = fread(target, 1, sizeof target, f);
+                fclose(f);
+                if (n && n < sizeof target && !memchr(target, 0, n)) {
+                    target[n] = 0;
+                    const char *base = strrchr(target, '/');
+#ifdef _WIN32
+                    if (!base) base = strrchr(target, '\\');
+#endif
+                    if (base && !SDL_strcasecmp(base + 1, name) && start_launcher(target)) return 0;
+                }
+            }
+        }
+        sep[1] = 0;
+        if (SDL_strlcat(path, name, sizeof path) < sizeof path && start_launcher(path)) return 0;
+    }
+    const char *url = "https://github.com/Dittobyte/launcher/releases/latest";
+    fprintf(stderr, "Start Ceus from Dittobyte Launcher. Download it at %s\n", url);
+    if (!SDL_OpenURL(url)) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Ceus",
+        "Start Ceus from Dittobyte Launcher. Download it at https://github.com/Dittobyte/launcher/releases/latest", NULL);
+    return 1;
+}
+
 int main(int argc, char **argv) {
-    plat_init();
+#if !(defined(_WIN32) && defined(__aarch64__))  // (the ARM64 build has no launcher: it starts the game, GameHub passes no arguments)
+    if (argc == 1 && !getenv("DITTOBYTE_LAUNCHER") && !getenv("CEUS_INPUT") &&
+        !getenv("CEUS_HOST_INPUT") && !getenv("CEUS_NO_LAUNCHER")) return open_launcher();
+#endif
+
+    // The launcher reads JSON or progress from stdout. Do not redirect those commands to the session log.
+    enum { PLAY, PREPARE, STATUS, PARTY, DELETE_GAME, CANCEL } mode = PLAY;
+    bool rebuild = false;
+    const char *root = "extracted";
+    static char arg_root[4096];
+    const char *game = NULL, *update = NULL, *keys = NULL, *title_keys = NULL;
+    for (int i = 1; i < argc; i++) {
+        const char *arg = argv[i];
+        if (!strcmp(arg, "--prepare")) mode = PREPARE;
+        else if (!strcmp(arg, "--status")) mode = STATUS;
+        else if (!strcmp(arg, "--party")) mode = PARTY;
+        else if (!strcmp(arg, "--cancel-prepare")) mode = CANCEL;
+        else if (!strcmp(arg, "--delete-game")) mode = DELETE_GAME;
+        else if (!strcmp(arg, "--rebuild")) rebuild = true;
+        else if (!strncmp(arg, "--game=", 7)) game = arg + 7;
+        else if (!strncmp(arg, "--update=", 9)) update = arg + 9;
+        else if (!strncmp(arg, "--keys=", 7)) keys = arg + 7;
+        else if (!strncmp(arg, "--title-keys=", 13)) title_keys = arg + 13;
+        else if (*arg != '-') root = realpath(arg, arg_root) ? arg_root : arg;
+        else if (strcmp(arg, "--play")) { fprintf(stderr, "Unknown Ceus option: %s\n", arg); return 2; }
+    }
+    if (mode != PLAY && strcmp(root, "extracted")) return 2;
+    if (rebuild && mode != PREPARE) return 2;
+    if ((mode == DELETE_GAME || mode == CANCEL) && (argc != 2 || !getenv("CEUS_DATA") || !*getenv("CEUS_DATA")))
+        return 2;
+    rt_detect_launcher_data();
+    plat_init(mode != PLAY);
     log_startup_info();
-    if (getenv("LARECOMP_REEXEC")) {  // (reserve_guest_space started this process again)
-        const char *why = getenv("LARECOMP_REEXEC_WHY"), *n = getenv("LARECOMP_REEXEC");
-        if (!why) LOG("[boot] started again (try %s) (LARECOMP_REEXEC set by the caller)\n", n);
+    if (getenv("CEUS_REEXEC")) {  // (reserve_guest_space started this process again)
+        const char *why = getenv("CEUS_REEXEC_WHY"), *n = getenv("CEUS_REEXEC");
+        if (!why) LOG("[boot] started again (try %s) (CEUS_REEXEC set by the caller)\n", n);
         else if (!strcmp(why, REEXEC_FORCED)) LOG("[boot] started again (try %s): %s\n", n, why);
         else LOG("[boot] started again (try %s): the guest address range was in use%s%s\n", n, *why ? ": " : "", why);
     }
@@ -286,69 +379,39 @@ int main(int argc, char **argv) {
 #else
     setvbuf(stderr, NULL, _IOLBF, 0);
 #endif
-    const char *root = "extracted";  // (in the data root)
-    // LARECOMP_NO_LAUNCHER=1 (tools/game_slot.sh sets it for every test run): never the start screen - it can
-    // delete game files, and a test's extracted/ may be a link to someone else's. Where it would come up (a forced
-    // start screen, "Title screen" in game) the app exits instead. =0: off (start screen tests, scratch data root).
-    const char *nl = getenv("LARECOMP_NO_LAUNCHER");
-    bool no_launcher = nl && *nl && strcmp(nl, "0");
-    bool skip_launcher = no_launcher || getenv("LARECOMP_INPUT");  // tests boot straight in
-    if (getenv("LARECOMP_FORCE_LAUNCHER")) skip_launcher = false;  // (test: the start screen, then the scripted input)
-    static char arg_root[1024];
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--play")) skip_launcher = true;
-        else if (argv[i][0] != '-' && !realpath(argv[i], arg_root)) root = argv[i];  // (relative to where we started)
-        else if (argv[i][0] != '-') root = arg_root;
+    // Dittobyte polls these commands during setup. Avoid writing configuration or refreshing prompt assets.
+    const char *data = getenv("CEUS_DATA");
+    if ((mode == STATUS || mode == PARTY || mode == CANCEL) && data && *data) {
+        if (chdir(data) != 0) return 1;
+    } else rt_paths_init();
+    if (mode == STATUS) {
+        extern int launcher_status(const char *root);
+        return launcher_status(root);
     }
-    rt_paths_init();  // the data root becomes the working directory (runtime/paths.h)
-    {   // Pokémon Legends Z-A (exefs/main build 7222e13ecf6adb32: 1.0.0, 8a1c86c437394b69: 2.0.0,
-        // b1f12fd919eae86a: 2.0.2): the start screen sets its files up from the player's packages (zaimport). Started
-        // without a log redirect (a double click): the log goes to logs/play.log (the previous one: logs/play-anterior.log).
-        static const uint8_t za_build[][8] = {{0x72, 0x22, 0xe1, 0x3e, 0xcf, 0x6a, 0xdb, 0x32},
-                                              {0x8a, 0x1c, 0x86, 0xc4, 0x37, 0x39, 0x4b, 0x69},
-                                              {0xb1, 0xf1, 0x2f, 0xd9, 0x19, 0xea, 0xe8, 0x6a},
-                                              {0xae, 0xe8, 0xf1, 0x50, 0xdd, 0xa1, 0xb5, 0xa8}};
-        char mp[1100];
-        uint8_t id[8] = {0};
-        snprintf(mp, sizeof mp, "%s/exefs/main", root);
-        FILE *f = fopen(mp, "rb");
-        if (f) { fseek(f, 0x40, SEEK_SET); if (fread(id, 1, 8, f) != 8) memset(id, 0, 8); fclose(f); }
-        if (!memcmp(id, za_build[0], 8) || !memcmp(id, za_build[1], 8) || !memcmp(id, za_build[2], 8) || !memcmp(id, za_build[3], 8)) {
-            // (the start screen is ZA Recomp's own since v0.1.9: shown on every start, set up or not - Play,
-            // Mods, Saves; --play still goes straight into the game)
-#ifdef _WIN32
-            extern int rt_stderr_is_console(void);
-            if (rt_stderr_is_console()) {
-                SDL_CreateDirectory("logs");
-                remove("logs/play-anterior.log");
-                rename("logs/play.log", "logs/play-anterior.log");
-                if (freopen("logs/play.log", "w", stderr)) {
-                    setvbuf(stderr, NULL, _IONBF, 0);
-                    extern void rt_log_moved(const char *path);
-                    rt_log_moved("logs/play.log");  // (the crash dialog's "Log file:")
-                }
-            }
-#endif
-            // the button icons, if this copy never got them (set up before they existed): made aside for the next
-            // start (runtime/ui/launcher.mm; not in scripted runs, which compare pictures)
-            extern void launcher_prompts_kick(const char *root);
-            if (skip_launcher && !getenv("LARECOMP_INPUT") && !getenv("LARECOMP_HOST_INPUT"))
-                launcher_prompts_kick(root);
-        }
+    if (mode == PARTY) {
+        extern int launcher_party(void);
+        return launcher_party();
+    }
+    if (mode == DELETE_GAME) return rt_remove_game_files("extracted") ? 0 : 1;
+    if (mode == CANCEL) {
+        FILE *marker = fopen(".ceus-cancel", "ab");
+        return marker && fclose(marker) == 0 ? 0 : 1;
     }
     log_system();
-    for (bool title = !skip_launcher;;) {
-        if (title && no_launcher) {
-            fprintf(stderr, "[main] LARECOMP_NO_LAUNCHER is set: not showing the start screen - exiting\n");
-            exit(3);
-        }
-        if (title) {  // start screen (runtime/ui/launcher.mm): game files setup, seed choice, settings
-            extern void launcher_run(const char *root);
-            launcher_run(root);
-        }
+    if (mode == PREPARE) {
+        extern int launcher_prepare(const char *root, const char *game, const char *update, const char *keys,
+                                    const char *title_keys);
+        if (rebuild) return launcher_prepare(root, NULL, NULL, NULL, NULL);
+        return launcher_prepare(root, game, update, keys, title_keys);
+    }
+    if (!getenv("CEUS_INPUT") && !getenv("CEUS_HOST_INPUT")) {
+        extern void launcher_prompts_kick(const char *root);
+        launcher_prompts_kick(root);
+    }
+    for (;;) {
         boot(root);
-        int kind = ui_run();  // window and input on the main thread; returns when a reboot is requested
+        int kind = ui_run();
         teardown();
-        title = kind == RT_REBOOT_TITLE;
+        if (kind == RT_REBOOT_TITLE) return 0;  // Return to the Dittobyte launcher.
     }
 }

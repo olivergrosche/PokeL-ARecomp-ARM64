@@ -113,12 +113,12 @@ int triforce_add_item(int item, int index) {
 void triforce_tick(void) {
     extern int game_in_play(void);
     if (!on() || !game_in_play()) return;
-    // LARECOMP_TRIFORCE_GIVE=<frames in play>:<index>[,<index>...] (test): those pieces found
+    // CEUS_TRIFORCE_GIVE=<frames in play>:<index>[,<index>...] (test): those pieces found
     static long give_at = -2;
     static const char *give_list;
     static uint64_t since;
     if (give_at == -2) {
-        const char *e = getenv("LARECOMP_TRIFORCE_GIVE");
+        const char *e = getenv("CEUS_TRIFORCE_GIVE");
         give_at = e ? strtol(e, (char **)&give_list, 10) : -1;
         if (give_list && *give_list == ':') give_list++;
         else give_at = -1;
@@ -153,8 +153,8 @@ static const char *level_name(void) {
 // being received (the hold-up and its message) and where a piece stands in the world. m: the draw's bone matrices
 // (vertex cbuf 3: the first row-major 3x4, translation in m[3], m[7], m[11]) or NULL.
 void triforce_model_tint(const float *m, uint32_t m_size, float tint[8]) {
-    if (!on() && !getenv("LARECOMP_TRIFORCE_TINT")) return;
-    bool gold = getenv("LARECOMP_TRIFORCE_TINT") || (g_got_frame && renderer_present_count() - g_got_frame <= 600);
+    if (!on() && !getenv("CEUS_TRIFORCE_TINT")) return;
+    bool gold = getenv("CEUS_TRIFORCE_TINT") || (g_got_frame && renderer_present_count() - g_got_frame <= 600);
     const char *lv = level_name();
     for (int i = 0; i < g_nspots && !gold; i++) {  // (a standing piece: while Link is in its room / screen)
         const Spot *sp = &g_spots[i];

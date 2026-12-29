@@ -10,7 +10,7 @@
 // before it builds the event request): x20 = the AI, [AI + 0x58] = its actor, the entry name ($2 of a SinkingSword
 // item actor: its location) resolved at [x29 - 0x40] (pointer, length). The skip target is the function's no-event
 // return.
-// LARECOMP_QUICK_PICKUPS=0 (test): every pickup an event again, as before.
+// CEUS_QUICK_PICKUPS=0 (test): every pickup an event again, as before.
 #include "../game_addresses.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,7 +63,7 @@ static const Quick *find(const char *name, size_t len) {
 // ACTOR_EVENT_SITE (hooks.c): 0 = request the event as the game does, 2 = no event (given here)
 int rt_actor_event(Cpu *c) {
     static int off = -1;
-    if (off < 0) off = getenv("LARECOMP_QUICK_PICKUPS") && !atoi(getenv("LARECOMP_QUICK_PICKUPS"));
+    if (off < 0) off = getenv("CEUS_QUICK_PICKUPS") && !atoi(getenv("CEUS_QUICK_PICKUPS"));
     if (off) return 0;
     uint64_t actor = LD64(c->x[20] + 0x58);
     if (!actor || LD64(actor) != GA(SINKING_SWORD_VTABLE)) return 0;

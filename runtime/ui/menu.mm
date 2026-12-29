@@ -34,15 +34,17 @@ extern "C" {
 #include "../settings.h"
 #include "../perfmon.h"
 extern int g_game_is_la;  // runtime/kernel.c: Link's Awakening (its own tabs: randomizer, warp, cheats...)
-extern int g_start_screen;
 #include "menu.h"
 void input_reset(void);
+const char *rt_version(void);
+bool discord_presence_available(void);
 void save_editor_draw(float scale);  // save_editor.mm
 extern "C" int game_in_play(void);  // hle/warp.c
 void save_editor_on_open(void);
 void rando_tab_draw(float scale);
 bool warp_tab_draw(float scale);  // warp_tab.mm: true when a warp started
 extern "C" void cheats_draw(float scale);  // cheats.mm
+void ceus_cheats_draw(float scale);         // ceus_cheats_ui.mm (Pokémon Legends: Arceus)
 extern "C" int settings_on_steam_deck(void);  // settings.c
 extern "C" void difficulty_draw(float scale);  // difficulty.mm
 void controls_tab_draw(float scale);  // controls_ui.mm
@@ -52,7 +54,7 @@ bool rando_tab_took_back(void);  // rando_tab.mm: B went back from the Triforce 
 #include "../paths.h"
 }
 
-#define TR(en, pt) UI_TR(en, pt)  // (runtime/settings.h: English, or Portuguese as the start screen's PT | EN)
+#define TR(en, pt) UI_TR(en, pt)
 
 // ------------------------------------------------------------------ state shared with the main thread
 static std::atomic<bool> g_open{false};
@@ -77,7 +79,7 @@ static void push(const QEvent &e) {
     pthread_mutex_unlock(&q_lock);
 }
 
-// A line at the bottom of the screen for a few seconds, from any thread (runtime/hle/framepace.c: 60 fps turned off)
+// A line at the bottom of the screen for a few seconds, from any thread.
 static char g_notice_text[256];
 static std::atomic<uint64_t> g_notice_until{0};
 extern "C" void menu_notice(const char *text, int seconds) {
@@ -91,7 +93,7 @@ bool menu_is_open(void) { return g_open.load(); }
 static void set_open(bool open);
 extern "C" void menu_test_open(void) {
     set_open(true);
-    if (getenv("LARECOMP_MENU_TAB")) { extern int g_tab_request_ext; g_tab_request_ext = atoi(getenv("LARECOMP_MENU_TAB")); }
+    if (getenv("CEUS_MENU_TAB")) { extern int g_tab_request_ext; g_tab_request_ext = atoi(getenv("CEUS_MENU_TAB")); }
 }
 
 void menu_tabs_focus(bool first_tab);
@@ -283,21 +285,16 @@ void menu_apply_window_requests(void *win) {
     g_pixel_density = SDL_GetWindowPixelDensity(w);
     static bool text_input;
     bool want_text = capturing();
-    if (want_text != text_input) {
-        if (want_text) SDL_StartTextInput(w);
-        else SDL_StopTextInput(w);
-        text_input = want_text;
-    }
+    // A focus loss (an overlay, a click on another window) stops SDL's text input by itself. Re-arm it when the
+    // window has the focus again: the open/closed transition alone left the field unable to take typed text
+    // (upstream 02b53a0; the name entry, issue #20).
+    if (want_text && !SDL_TextInputActive(w)) SDL_StartTextInput(w);
+    else if (!want_text && text_input) SDL_StopTextInput(w);
+    text_input = want_text;
     static bool first_game = true;
-    if (g_start_screen) {
-        if (g_want_fullscreen_apply.exchange(false)) {
-            SDL_SetWindowFullscreen(w, g_settings.fullscreen);
-        }
-    } else {
-        if (first_game || g_want_fullscreen_apply.exchange(false)) {
-            first_game = false;
-            SDL_SetWindowFullscreen(w, g_settings.fullscreen);
-        }
+    if (first_game || g_want_fullscreen_apply.exchange(false)) {
+        first_game = false;
+        SDL_SetWindowFullscreen(w, g_settings.fullscreen);
     }
     if (uint32_t r = __atomic_exchange_n(&g_window_resize_request, 0u, __ATOMIC_RELAXED))
         SDL_SetWindowSize(w, (int)(r >> 16), (int)(r & 0xffff));
@@ -305,25 +302,25 @@ void menu_apply_window_requests(void *win) {
 
 // ------------------------------------------------------------------ render thread
 static bool g_inited;
-static ImGuiContext *g_ctx;  // ours: the start screen (back to it after a reboot) has its own context
+static ImGuiContext *g_ctx;
 static ImFont *g_font, *g_font_big;
 static ImFont *g_menu_font, *g_menu_font_big;  // the menu window (Baloo 2); everything else keeps g_font
-static int g_tab, g_tab_request = -2;  // (-2: no request; -1 is the Prelaunch tab)
+static int g_tab, g_tab_request = -2;  // -2: no request
 static int g_focus_tab = -99;  // put the nav cursor on this tab next frame (-100: the selected one; -99: none)
 static int g_focus_frames;
 
-// The start screen's Settings opening: the controller's cursor starts on the first tab the first time in a session,
+// Opening Settings: the controller's cursor starts on the first tab the first time in a session,
 // later on the tab that's selected
 static bool g_page_fresh_seen;  // (focus_check: the menu opened)
 static bool g_page_fresh;  // the page shown hasn't been entered yet: the first Down goes to its first enabled row
 static bool g_page_focus_next;  // (that page has no option rows: its first control takes the cursor next frame)
 static int g_shown_tab = -1000;  // the page drawn last (its id)
 void menu_tabs_focus(bool first_tab) {
-    g_focus_tab = first_tab ? -1 : -100, g_focus_frames = 0, g_page_fresh = g_page_fresh_seen = true;
+    g_focus_tab = first_tab ? 8 : -100, g_focus_frames = 0, g_page_fresh = g_page_fresh_seen = true;
 }
 int g_tab_request_ext = -1;
 
-// ZA Recomp's look, as its start screen: night blue panels, gold for what's selected, teal for headings
+// Ceus: night blue panels, gold for what's selected, teal for headings
 static void style_init(void) {
     ImGuiStyle &s = ImGui::GetStyle();
     ImGui::StyleColorsDark();
@@ -393,11 +390,11 @@ static void init(void) {
         if (!g_font) g_font = io.Fonts->AddFontFromFileTTF(p, 34, &cfg);
         if (g_font && !g_font_big) { ImFontConfig b = cfg; b.FontNo = 0; g_font_big = io.Fonts->AddFontFromFileTTF(p, 56, &b); }
     }
-    // the menu window itself: Baloo 2 SemiBold, as on the start screen (shipped, OFL), at its Settings window's sizes; the
+    // the menu window itself: Baloo 2 SemiBold (shipped, OFL); the
     // FPS counter, overlays and on-screen keyboard keep the fonts above
     char baloo[1024];
-    if (const char *f = getenv("LARECOMP_MENU_FONT")) strlcpy(baloo, f, sizeof baloo);  // (test) another weight / face
-    if (getenv("LARECOMP_MENU_FONT") || rt_resource("Baloo2-SemiBold.ttf", "third_party/fonts/Baloo2/Baloo2-SemiBold.ttf", baloo, sizeof baloo)) {
+    if (const char *f = getenv("CEUS_MENU_FONT")) strlcpy(baloo, f, sizeof baloo);  // (test) another weight / face
+    if (getenv("CEUS_MENU_FONT") || rt_resource("Baloo2-SemiBold.ttf", "third_party/fonts/Baloo2/Baloo2-SemiBold.ttf", baloo, sizeof baloo)) {
         g_menu_font = io.Fonts->AddFontFromFileTTF(baloo, 39, &cfg);
         g_menu_font_big = io.Fonts->AddFontFromFileTTF(baloo, 72, &cfg);
     }
@@ -430,13 +427,13 @@ static void drain_events(ImGuiIO &io) {
     }
 }
 
-static bool menu_la_tabs = true;  // tabs_body: Link's Awakening's tabs and rows are shown (false: ZA Recomp's own set)
+static bool menu_la_tabs = true;  // tabs_body: Link's Awakening's tabs and rows are shown (false: Ceus's own set)
 extern "C" bool menu_la_rows(void) { return menu_la_tabs; }  // (runtime/ui/controls_ui.mm)
 extern "C" void renderer_get_scale(float *sx, float *sy);
 extern "C" int input_pad_family(void);  // runtime/hle/input.c
 extern "C" double output_scale_dynamic_factor(void);
 
-static void tab_display(bool in_game) {
+static void tab_display() {
     float scale = ImGui::GetFontSize() / 34;
     bool la = g_game_is_la && menu_la_tabs;  // (Link's Awakening's own rows)
     opt_begin("##video", scale);
@@ -457,63 +454,20 @@ static void tab_display(bool in_game) {
     }
     opt_toggle(TR("Show FPS", "Mostrar FPS"), &g_settings.show_fps, false,
                TR("Shows the frame rate in the top right corner.", "Mostra a taxa de quadros no canto superior direito."));
-    {   // Pokémon Z-A's frame mode (runtime/hle/framepace.c rt_za_frame_cfg): applies from the next frame. Two rows: the
-        // rate, and whether 60 falls back to 30 by itself (fps60_lock off) - that fallback is the player's own choice,
-        // the recommended settings (settings.c) set 60 without it. Shown on the start screen too (saved for the next
-        // start); in game only with the frame hook (a supported game version).
-        extern bool g_za_frame_hook, g_fps60_fell_back;
-        if (!in_game || g_za_frame_hook) {  // (g_game_is_la stays 1 until the boot: no help on the start screen)
-            int fr = g_settings.fps60 ? 1 : 0;
-            // (Pokémon Legends: Arceus at 60: runtime/hle/framepace.c rt_pla_is_60fps - the systems that count frames)
-            const char *rates[] = {TR("30 fps (Switch, recommended)", "30 fps (Switch, recomendado)"),
-                                   TR("60 fps (experimental)", "60 fps (experimental)")};
-            if (opt_choice(TR("Frame rate", "Taxa de quadros"), &fr, rates, 2, 0,
-                           TR("30 fps: as on the Switch - everything runs at its intended speed. Recommended.\n"
-                              "60 fps (EXPERIMENTAL): smoother camera and movement, but parts of Pokémon Legends: Arceus "
-                              "count frames instead of time and run twice as fast at 60: thrown food disappears before wild "
-                              "Pokémon can eat it, menus, dialogue and some effects are faster. These are known, long-standing "
-                              "limits of the game at 60 fps (no 60 fps patch for it has fixed them), not new bugs. Switch to "
-                              "30 fps to feed Pokémon. Frame generation (Advanced Video) can show 60 on top of 30 fps.",
-                              "30 fps: como no Switch - tudo roda na velocidade certa. Recomendado.\n"
-                              "60 fps (EXPERIMENTAL): câmera e movimento mais fluidos, mas partes do Pokémon Legends: Arceus "
-                              "contam quadros em vez de tempo e ficam duas vezes mais rápidas a 60: a comida jogada some antes "
-                              "de os Pokémon selvagens comerem, menus, diálogos e alguns efeitos ficam acelerados. São limites "
-                              "conhecidos e antigos do jogo a 60 fps (nenhum patch de 60 fps resolveu), não bugs novos. Volte "
-                              "para 30 fps para alimentar Pokémon. A geração de quadros (Vídeo Avançado) mostra 60 sobre 30 fps.")))
-                g_settings.fps60 = fr == 1;
-            bool fall = !g_settings.fps60_lock;
-            ImGui::BeginDisabled(!g_settings.fps60);
-            if (opt_toggle(TR("Drop to 30 fps when needed", "Cair para 30 fps quando preciso"), &fall, false,
-                           TR("With 60 fps: when this PC doesn't keep 60 for a few seconds, the game goes back to 30 fps by "
-                              "itself instead of running in slow motion (choose 60 fps again to retry). Off: it stays at "
-                              "60 - smoother when the PC keeps up, slow motion whenever it doesn't.",
-                              "Com 60 fps: quando este PC não segura 60 por alguns segundos, o jogo volta para 30 fps sozinho "
-                              "em vez de rodar em câmera lenta (escolha 60 fps de novo para tentar outra vez). Desligado: "
-                              "fica em 60 - mais fluido quando o PC acompanha, câmera lenta quando não acompanha.")))
-                g_settings.fps60_lock = !fall;
-            ImGui::EndDisabled();
-            if (in_game && g_settings.fps60 && g_fps60_fell_back)
-                ImGui::TextColored(ImVec4(0.95f, 0.71f, 0.27f, 1), "%s",
-                                   TR("Running at 30 fps: this PC didn't keep 60 fps.", "Rodando a 30 fps: este PC não segurou 60 fps."));
-        }
-    }
+    ImGui::TextDisabled("%s", TR("Frame rate: 30 fps", "Taxa de quadros: 30 fps"));
 #ifndef __APPLE__
     {   // Sincronização Vertical (VSync) e Modo de Apresentação
         int vs = g_settings.vsync;
         const char *vs_names[] = {
             TR("Off (Mailbox)", "Desligado (Mailbox)"),
-            TR("On (VSync 60 Hz)", "Ligado (VSync 60 Hz)"),
-            TR("Off (Uncapped)", "Desligado (Ilimitado)")
+            TR("On (FIFO)", "Ligado (FIFO)"),
+            TR("Off (Immediate)", "Desligado (Imediato)")
         };
         if (opt_choice(TR("VSync Mode", "Modo VSync"), &vs, vs_names, 3, 0,
-                       TR("Off (Mailbox): newest frame shown at display refresh - tear-free low latency, optimal for Frame Generation.\n"
-                          "On (VSync 60 Hz): locks presentation to 60 Hz display refresh (FIFO).\n"
-                          "Off (Unlimited): presents without waiting for the display (lowest latency, may tear), still capped at "
-                          "the chosen 30 / 60 fps - above that, the game's frame-counting systems (menus, thrown food) ran too fast.",
-                          "Desligado (Mailbox): exibe o quadro mais recente no ciclo da tela - sem tearing e baixa latência, ideal para Frame Generation.\n"
-                          "Ligado (VSync 60 Hz): sincroniza com a taxa da tela (FIFO).\n"
-                          "Desligado (Ilimitado): apresenta sem esperar a tela (menor latência, pode ter tearing), mas ainda "
-                          "limitado aos 30 / 60 fps escolhidos - acima disso, o que o jogo conta por quadro (menus, comida) ficava acelerado."))) {
+                       TR("Mailbox shows the newest frame at refresh. FIFO displays frames in order. "
+                          "Immediate may tear. All modes are capped at 30 fps.",
+                          "Mailbox mostra o quadro mais recente. FIFO exibe os quadros em ordem. "
+                          "O modo imediato pode causar cortes na imagem. Todos os modos são limitados a 30 fps."))) {
             g_settings.vsync = vs;
             g_settings.present_fifo = (vs == 1);
         }
@@ -623,7 +577,7 @@ static void tab_display(bool in_game) {
     opt_end();
 }
 
-static void tab_video_advanced(bool in_game) {
+static void tab_video_advanced() {
     float scale = ImGui::GetFontSize() / 34;
     bool la = g_game_is_la && menu_la_tabs;
     opt_begin("##video_adv", scale);
@@ -719,27 +673,9 @@ static void tab_video_advanced(bool in_game) {
                       "Alta: sempre, mais forte a cada passo."));
     }
 #endif
-    {   // Frame Generation & HUD Decoupling
-        int fg = g_settings.framegen ? 1 : 0;
-        // (runtime/nvn/vulkan/device.c: one blended frame between two game frames, framegen.frag - no motion estimation)
-        const char *fg_rates[] = {TR("Off (1x)", "Desligado (1x)"), TR("On (2x: 30 -> 60 / 60 -> 120)", "Ligado (2x: 30 -> 60 / 60 -> 120)")};
-        if (opt_choice(TR("Frame generation", "Geração de quadros"), &fg, fg_rates, 2, 0,
-                       TR("Shows an extra frame between every two game frames: 60 on screen with the game at 30 fps (its "
-                          "logic stays at the Switch's speed), 120 at 60 fps. The extra frame is a blend of the two around "
-                          "it (no motion estimation): smoother in slow camera pans, with a ghost / trail on fast movement. "
-                          "Uses Mailbox presentation.",
-                          "Mostra um quadro extra entre cada dois quadros do jogo: 60 na tela com o jogo a 30 fps (a lógica "
-                          "continua na velocidade do Switch), 120 a 60 fps. O quadro extra é uma mistura dos dois vizinhos "
-                          "(sem estimativa de movimento): mais suave em giros lentos de câmera, com rastro / fantasma em "
-                          "movimentos rápidos. Usa apresentação Mailbox.")))
-            g_settings.framegen = fg == 1;
-
-        opt_toggle(TR("HUD Decoupling", "Desacoplamento de HUD"), &g_settings.hud_decoupling, true,
-                   TR("Isolates 3D scene from 2D interface (minimap, HP bars, text, crosshairs) via hdr_snapshot. "
-                      "Keeps interface crisp and eliminates ghosting artifacts during frame generation.",
-                      "Isola a cena 3D da interface 2D (minimapa, barras de vida, textos, mira) via hdr_snapshot. "
-                      "Mantém a interface nítida e elimina artefatos de fantasma durante a geração de quadros."));
-    }
+    opt_toggle(TR("HUD Decoupling", "Desacoplamento de HUD"), &g_settings.hud_decoupling, true,
+               TR("Separates the interface from the 3D scene.",
+                  "Separa a interface da cena 3D."));
 
     opt_section(TR("Graphics Quality & Textures", "Qualidade Gráfica e Texturas"));
     {
@@ -767,7 +703,7 @@ static void tab_video_advanced(bool in_game) {
                        TR("Expands render distance for wild Pokémon, NPCs, and trees across Hisui in native C code without pop-in. Takes effect immediately.",
                           "Amplia a distância de renderização de Pokémon selvagens, NPCs e árvores em Hisui nativamente em código C sem pop-in. Aplica imediatamente."))) {
             settings_save();
-            pla_draw_distance_apply_live();
+            ceus_draw_distance_apply_live();
         }
     }
     {
@@ -777,7 +713,7 @@ static void tab_video_advanced(bool in_game) {
             settings_save();
         }
     }
-    {   // HD texture pack (textures/hd: runtime/nvn/vulkan/textures.c hd_switch, tools/za/hd_pack.py): switches at once
+    {   // HD texture pack (textures/hd: runtime/nvn/vulkan/textures.c hd_switch, tools/ceus/hd_pack.py): switches at once
         int tx = g_settings.tex_hd ? 1 : 0;
         const char *tex[] = {TR("Original", "Originais"), "HD"};
         if (opt_choice(TR("Textures", "Texturas"), &tx, tex, 2, 1,
@@ -846,20 +782,23 @@ static void tab_video_advanced(bool in_game) {
                   "Muda na hora."));
 #ifndef __APPLE__
     if (!la) {  // (runtime/nvn/vulkan/exec.c fsr2_copy: applies at once)
-        int t = g_settings.taa ? 1 : 0;
-        const char *taa[] = {TR("Game's", "Do jogo"), "AMD FSR 2"};
-        if (opt_choice(TR("Temporal anti-aliasing", "Anti-aliasing temporal"), &t, taa, 2, 0,
-                       TR("AMD FSR 2 in place of the game's own edge smoothing: it combines several frames, so fences, "
-                          "railings, leaves and thin lines stay smooth and stop flickering as you move. Uses a little GPU "
-                          "time. With it on, Anti-aliasing (SMAA) above isn't needed.",
-                          "AMD FSR 2 no lugar da suavização de bordas do próprio jogo: ele combina vários quadros, então "
-                          "grades, corrimões, folhas e linhas finas ficam lisos e param de tremular quando você anda. Usa um "
-                          "pouco da GPU. Com ele ligado, o Anti-aliasing (SMAA) acima não é necessário.")))
-            g_settings.taa = t == 1;
+        int t = g_settings.taa <= 2 ? g_settings.taa : 0;
+        const char *taa[] = {TR("Game's", "Do jogo"), "AMD FSR 2", "AMD FSR 3.1 (experimental)"};
+        if (opt_choice(TR("Temporal anti-aliasing", "Anti-aliasing temporal"), &t, taa, 3, 0,
+                       TR("AMD FSR in place of the game's own edge smoothing: it combines several frames, so fences, "
+                          "railings, leaves and thin lines stay smooth and stop flickering as you move. FSR 3.1 keeps more "
+                          "detail in motion and leaves fewer trails than FSR 2. Uses a little GPU time. With it on, "
+                          "Anti-aliasing (SMAA) above isn't needed. FSR 3.1 is experimental. Please report any issues.",
+                          "AMD FSR no lugar da suavização de bordas do próprio jogo: ele combina vários quadros, então "
+                          "grades, corrimões, folhas e linhas finas ficam lisos e param de tremular quando você anda. O FSR 3.1 "
+                          "mantém mais detalhe em movimento e deixa menos rastro que o FSR 2. Usa um pouco da GPU. Com ele "
+                          "ligado, o Anti-aliasing (SMAA) acima não é necessário. O FSR 3.1 é experimental. Reporte o "
+                          "que notar de estranho.")))
+            g_settings.taa = (uint8_t)t;
     }
 #endif
 #ifndef __APPLE__
-    {   // F1 > Rendering > Compatibility (settings.h GPU_*): GPU features some drivers fail with; from the next start
+    {   // F1 > Advanced Video > Compatibility (settings.h GPU_*): applies at next start
         opt_section(TR("Compatibility", "Compatibilidade"));
         const char *aoo[] = {"Auto", TR("On", "Ligado"), TR("Off", "Desligado")};
         static const char *const what[GPU_COMPAT_N][2] = {
@@ -869,15 +808,25 @@ static void tab_video_advanced(bool in_game) {
             {"Skinning mirror", "Espelho do skinning"},
             {"Robust GPU access", "Acesso robusto da GPU"},
             {"Early texture uploads", "Envio antecipado de texturas"},
-            {"Prepare shaders at start", "Preparar shaders no início"},
+            {"Shader loading", "Carregamento de shaders"},
             {"Page tracking outside the window", "Rastreio de páginas fora da janela"}};
-        for (int i = 0; i < GPU_COMPAT_N; i++)
+        for (int i = 0; i < GPU_COMPAT_N; i++) {
+            if (i == GPU_SHADER_PREP) {
+                const char *modes[] = {"Auto", TR("Preload all", "Pré-carregar tudo"), TR("Quick Play", "Jogo rápido")};
+                opt_choice(TR(what[i][0], what[i][1]), &g_settings.gpu_compat[i], modes, 3, GPU_AUTO,
+                           TR("Quick Play loads shaders as you play. Preload all prepares known shaders before play. "
+                              "Auto uses Quick Play on AMD and preloads elsewhere. Applies next start.",
+                              "Jogo rápido carrega shaders durante o jogo. Pré-carregar tudo prepara os shaders conhecidos "
+                              "antes de jogar. Auto usa Jogo rápido em GPUs AMD e pré-carrega nas demais. Vale no próximo início."));
+                continue;
+            }
             opt_choice(TR(what[i][0], what[i][1]), &g_settings.gpu_compat[i], aoo, 3, GPU_AUTO,
                        TR("For crashes with a graphics driver error (\"Your graphics driver crashed\", a GPU page fault): "
                           "turn these off one at a time. Auto: what works on your GPU (some are off on AMD GPUs). Applies from the next start.",
                           "Para travamentos com erro do driver de vídeo (\"Your graphics driver crashed\", falha de página "
                           "da GPU): desligue um de cada vez. Auto: o que funciona na sua GPU (alguns ficam desligados em GPUs AMD). "
                           "Vale a partir do próximo início."));
+        }
     }
 #endif
 
@@ -911,7 +860,7 @@ static void tab_cosmetics(void) {
                "Link's tunic color. Default: the game's own (or the randomizer seed's).");
     opt_colour("Heart color", &g_settings.hearts, COL_SLOT_HEARTS, "The color of the hearts on the HUD.");
     opt_colour("Hair color", &g_settings.hair, COL_SLOT_HAIR, "Link's hair color.");
-    opt_colour("Body color", &g_settings.skin, COL_SLOT_SKIN, "Link's body color.");  // (larecomp.ini: skin)
+    opt_colour("Body color", &g_settings.skin, COL_SLOT_SKIN, "Link's body color.");  // (ceus.ini: skin)
     opt_colour("Shield color", &g_settings.shield, COL_SLOT_SHIELD, "The color of Link's shield.");
     opt_section("Overworld");
     {   // Season: fills Leaves, Grass and Sand at once (palette: Orange 2, Gold 3, Pink 9, White 10); "Mixed" when
@@ -965,9 +914,11 @@ static void tab_audio(void) {
     opt_begin("##audio", ImGui::GetFontSize() / 34);
     opt_section(TR("Sound", "Som"));
     float pct = roundf(g_settings.volume * 100);
-    if (opt_slider(TR("Volume", "Volume"), &pct, 0, 200, 5, 100, "%g%%",
-                   TR("The game's volume. 100% is the game's own level; above it, louder.",
-                      "O volume do jogo. 100% é o nível do próprio jogo; acima disso, mais alto.")))
+    if (opt_slider(TR("Volume", "Volume"), &pct, 0, 800, 10, 300, "%g%%",
+                   TR("The game's volume. 100% is the game's own level; above it, louder, with a limiter that keeps the "
+                      "loud moments from distorting (the game's sound comes out quieter than it should for now, issue #17).",
+                      "O volume do jogo. 100% é o nível do próprio jogo; acima disso, mais alto, com um limitador que "
+                      "evita distorção nos momentos altos (por enquanto o som do jogo sai mais baixo do que deveria, issue #17).")))
         g_settings.volume = pct / 100.0f;
     opt_toggle(TR("Room reverb", "Eco dos ambientes"), &g_settings.reverb, true,
                TR("The game's echo in caves, buildings and big rooms.", "O eco do jogo em cavernas, prédios e salas grandes."));
@@ -977,45 +928,29 @@ static void tab_audio(void) {
     opt_end();
 }
 
-// Quit: back to the start screen (in game: the game reboots to it) or out to the desktop. Each asks first (progress
-// since the last save is lost); B / Esc or Cancel backs out.
-extern "C" void rt_request_reboot(int kind);  // runtime/main.c (RT_REBOOT_TITLE = 2: the start screen)
-static void tab_quit(float scale, bool in_game) {
-    static int ask;  // 0: the two choices; 1: start screen?; 2: desktop?
-    if (ask && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
-        ask = 0;
-    const char *lost = in_game ? TR("\n\nProgress since your last save is lost.", "\n\nO progresso desde o último save se perde.") : "";
-    char d1[300], d2[300];
-    snprintf(d1, sizeof d1, "%s%s", TR("Leaves the game and goes back to the PokeL-ARecomp start screen.",
-                                       "Sai do jogo e volta para a tela inicial do PokeL-ARecomp."), lost);
-    snprintf(d2, sizeof d2, "%s%s", TR("Closes PokeL-ARecomp.", "Fecha o PokeL-ARecomp."), lost);
+static void tab_quit(float scale) {
+    static bool confirm;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        confirm = false;
+    const char *warning = TR("Closes Ceus. Progress since your last save will be lost.",
+                             "Fecha o Ceus. O progresso desde o último save será perdido.");
     opt_begin("##quit", scale);
     opt_section(TR("Quit", "Sair"));
-    if (!ask) {
-        if (!in_game) opt_disable_next();  // (already on it)
-        if (opt_action(TR("Quit to Start Screen", "Sair para a tela inicial"), "",
-                       in_game ? d1 : TR("You're on the start screen.", "Você já está na tela inicial."))) ask = 1;
-        if (opt_action(TR("Quit to Desktop", "Sair para a área de trabalho"), "", d2)) ask = 2;
+    if (!confirm) {
+        if (opt_action(TR("Quit to Desktop", "Sair para a área de trabalho"), "", warning)) confirm = true;
     } else {
-        if (opt_action(ask == 1 ? TR("Yes, quit to Start Screen", "Sim, sair para a tela inicial")
-                                : TR("Yes, quit to Desktop", "Sim, sair para a área de trabalho"), "", ask == 1 ? d1 : d2)) {
+        if (opt_action(TR("Yes, quit to Desktop", "Sim, sair para a área de trabalho"), "", warning)) {
             settings_save();
-            if (ask == 1) {
-                rt_request_reboot(2);
-                set_open(false);
-            } else {
-                SDL_Event q = {};
-                q.type = SDL_EVENT_QUIT;
-                SDL_PushEvent(&q);
-            }
-            ask = 0;
+            SDL_Event q = {};
+            q.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&q);
+            confirm = false;
         }
-        if (opt_action(TR("Cancel", "Cancelar"), "", TR("Stays where you are.", "Continua onde está."))) ask = 0;
+        if (opt_action(TR("Cancel", "Cancelar"), "", TR("Keep playing.", "Continuar jogando."))) confirm = false;
     }
     opt_end();
 }
 
-// Pokémon Z-A's Game page: its text language, and how to reach this menu
 static void tab_game(void) {
     opt_begin("##game", ImGui::GetFontSize() / 34);
     opt_section(TR("Game", "Jogo"));  // (its button icons: the Controls tab, with the rest of the controller)
@@ -1026,10 +961,15 @@ static void tab_game(void) {
         names[0] = autol;
         for (int i = 1; i < N_LANGUAGES; i++) names[i] = g_language_names[i];
         opt_choice(TR("Game language", "Idioma do jogo"), &g_settings.language, names, N_LANGUAGES, LANG_AUTO,
-                   TR("The game's text language, as its own system setting. Applies when the game restarts: Quit > "
-                      "Start Screen, then Play. (A translation mod, like a PT-BR one, goes in Mods on the start screen.)",
-                      "O idioma dos textos do jogo, como a configuração do próprio sistema. Vale quando o jogo reinicia: "
-                      "Sair > Tela inicial, depois Jogar. (Um mod de tradução, como o PT-BR, vai em Mods na tela inicial.)"));
+                   TR("Changes the game text language the next time you launch Ceus.",
+                      "Muda o idioma dos textos do jogo na próxima vez que abrir o Ceus."));
+    }
+    if (discord_presence_available()) {
+        opt_toggle(TR("Discord status", "Status no Discord"), &g_settings.discord, true,
+                   TR("Shows \"Playing Ceus\" on your Discord profile while the game runs (Discord must be open). "
+                      "Turning it on again takes effect at the next start.",
+                      "Mostra \"Jogando Ceus\" no seu perfil do Discord enquanto o jogo roda (o Discord precisa estar "
+                      "aberto). Ligar de novo vale a partir da próxima vez que abrir o jogo."));
     }
     opt_section(TR("Draw Distance & Hisui World", "Distância de Visão e Mundo de Hisui"));
     {
@@ -1042,7 +982,7 @@ static void tab_game(void) {
                        TR("Expands render distance for wild Pokémon, NPCs, and trees across Hisui in native C code without pop-in. Takes effect immediately.",
                           "Amplia a distância de renderização de Pokémon selvagens, NPCs e árvores em Hisui nativamente em código C sem pop-in. Aplica imediatamente."))) {
             settings_save();
-            pla_draw_distance_apply_live();
+            ceus_draw_distance_apply_live();
         }
     }
     {
@@ -1074,12 +1014,10 @@ static void tab_game(void) {
         }
         if (pt_active) {
             opt_button(TR("Portuguese Translation", "Tradução PT-BR"),
-                       TR("Active (RomFS LayeredFS · Priority #1). You can manage or disable mods on the start screen's Mods tab.",
-                          "Ativa (RomFS LayeredFS · Prioridade #1). Você pode gerenciar ou desativar mods na aba Mods da Tela Inicial."));
+                       TR("Active (RomFS LayeredFS).", "Ativa (RomFS LayeredFS)."));
         } else {
             opt_button(TR("Active Mods", "Mods Ativos"),
-                       TR("No translation mod active. You can install and activate mods with 1 click on the start screen's Mods tab.",
-                          "Nenhum mod de tradução ativo no momento. Você pode instalar e ativar mods com 1 clique na aba Mods da Tela Inicial."));
+                       TR("No translation mod active.", "Nenhum mod de tradução ativo no momento."));
         }
     }
     opt_section(TR("This menu", "Este menu"));
@@ -1105,7 +1043,7 @@ extern "C" bool pickup_flyin_wanted(void);  // (silent pickups: pickup_flyin.mm)
 extern "C" void pickup_flyin_draw(ImVec2 display, ImFont *font, float scale);
 extern "C" bool race_overlay_key(char *out, size_t cap);
 
-// ---- reusing the overlay's last drawing (LARECOMP_OVERLAY_CACHE=0: off, a new ImGui frame every present as before)
+// ---- reusing the overlay's last drawing (CEUS_OVERLAY_CACHE=0: off, a new ImGui frame every present as before)
 // While only the FPS counter and / or the run timer are up (no menu, no input, nothing interactive or animated), the
 // overlay draws the same thing frame after frame: ImGui's NewFrame + layout + Render then run for nothing on the
 // render thread. Their drawing is described by a key (the text shown, the window size); while it stays the same, the
@@ -1152,10 +1090,12 @@ static void keyboard_draw(ImGuiIO &io, float scale) {
     ImGui::TextColored(ImVec4(0.95f, 0.71f, 0.27f, 1), "%s", TR("Enter your name", "Digite seu nome"));
     ImGui::PopFont();
     static bool was_open, was_pad;
-    bool pad = g_last_pad.load(), appearing = !was_open || pad != was_pad;  // (switching device: focus the new one)
+    // CEUS_KBD_KEYBOARD=1: type with the physical keyboard even while a pad is connected.
+    bool pad = !getenv("CEUS_KBD_KEYBOARD") && g_last_pad.load(),
+         appearing = !was_open || pad != was_pad;  // (switching device: focus the new one)
     was_open = true, was_pad = pad;
     if (!pad) {  // keyboard: type straight into the field
-        if (appearing) ImGui::SetKeyboardFocusHere();
+        if (appearing || !ImGui::IsAnyItemActive()) ImGui::SetKeyboardFocusHere();
         ImGui::SetNextItemWidth(-1);
         ImGui::PushFont(g_font_big);
         ImGui::InputText("##name", g_kbd_text, (size_t)(g_kbd_max * 4 + 1 < (int)sizeof g_kbd_text ? g_kbd_max * 4 + 1 : sizeof g_kbd_text),
@@ -1181,8 +1121,8 @@ extern "C" int menu_keyboard_run(const char *initial, int max_len, char *out, in
     g_kbd_max = max_len > 0 && max_len < (int)sizeof g_kbd_text / 4 ? max_len : 8;
     input_reset();
     g_kbd = 1;
-    // (test) LARECOMP_KBD_AUTO=<text>: answer at once
-    if (getenv("LARECOMP_KBD_AUTO")) { snprintf(g_kbd_text, sizeof g_kbd_text, "%s", getenv("LARECOMP_KBD_AUTO")); g_kbd = 2; }
+    // (test) CEUS_KBD_AUTO=<text>: answer at once
+    if (getenv("CEUS_KBD_AUTO")) { snprintf(g_kbd_text, sizeof g_kbd_text, "%s", getenv("CEUS_KBD_AUTO")); g_kbd = 2; }
     // Re-present only while the game itself doesn't: a game with its own render thread (Pokémon Z-A) keeps presenting
     // (its menu_render draws this dialog), and two threads in the backend at once break it (ImGui, Vulkan)
     extern uint64_t renderer_present_count(void);
@@ -1207,13 +1147,13 @@ extern "C" int menu_keyboard_run(const char *initial, int max_len, char *out, in
     return ok;
 }
 
-// LARECOMP_MENU_FOCUS_LOG=1 (test; tools/menu_focus_sweep.sh): every Down / Up on a page of option rows is checked a
+// CEUS_MENU_FOCUS_LOG=1 (test; tools/menu_focus_sweep.sh): every Down / Up on a page of option rows is checked a
 // few frames later against the rows' order and logged "[menu] focus check ... OK / FAIL": the first Down after a tab
 // switch (however it came) or the menu opening, and Down from the tab bar, land on the page's first enabled row; Down
 // goes to the next row (the last one stays), Up to the row before, and Up from the top row onto the selected tab.
 static void focus_check(bool down, bool up, bool any_down, int focused_tab, int tab, const char *tab_name) {
     static int on = -1;
-    if (on < 0) on = getenv("LARECOMP_MENU_FOCUS_LOG") != NULL;
+    if (on < 0) on = getenv("CEUS_MENU_FOCUS_LOG") != NULL;
     if (!on) return;
     static int shown = -1000, due_in, want, from, prev_focus = -1;  // (want: a row index, -1: the selected tab)
     static bool first_down_due;
@@ -1246,37 +1186,26 @@ static void focus_check(bool down, bool up, bool any_down, int focused_tab, int 
         from >= 0 ? opt_row_label(from) : "the tab bar", got, exp, ok ? "OK" : "FAIL");
 }
 
-// The tab bar and its pages, into the current window: the in-game menu, and the start screen's Settings (in_game
-// false: nothing of the game is loaded yet - the tabs that need it are greyed out; prelaunch: the start screen's own
-// first tab, game files and fonts, drawn by launcher.mm).
-static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
-    // (id: the page; -1 = Prelaunch)
-    struct Tab { const char *name; int id; bool on; };
+// Keep the tab IDs stable for test hooks.
+static void tabs_body(float scale) {
+    struct Tab { const char *name; int id; };
     Tab tabs[16];
     int ntabs = 0;
-    // Pokémon Z-A (ZA Recomp's start screen, or the game loaded): Controls, Video, Advanced Video, Audio, Game, Quit. Link's Awakening
-    // keeps its own set (randomizer, cheats, warp, save editor...). (ids stay: test hooks)
-    menu_la_tabs = in_game && g_game_is_la;
-    if (prelaunch) tabs[ntabs++] = {TR("Files", "Arquivos"), -1, true};
+    menu_la_tabs = g_game_is_la;
     if (!menu_la_tabs) {
         const char *names[] = {TR("Controls", "Controles"), TR("Video", "Vídeo"), TR("Advanced Video", "Vídeo Avançado"),
-                               TR("Audio", "Áudio"), TR("Game", "Jogo"), TR("Quit", "Sair")};
-        static const int ids[] = {8, 0, 11, 1, 10, 9};
-        for (int i = 0; i < 6; i++)
-            if (ids[i] != 9 || !prelaunch) tabs[ntabs++] = {names[i], ids[i], true};
+                               TR("Audio", "Áudio"), TR("Game", "Jogo"), "Cheats", TR("Quit", "Sair")};
+        static const int ids[] = {8, 0, 11, 1, 10, 12, 9};  // (12: Cheats - ceus_cheats_draw, ui/ceus_cheats_ui.mm)
+        for (int i = 0; i < 7; i++) tabs[ntabs++] = {names[i], ids[i]};
     } else {
         static const char *names[] = {"Video", "Audio", "Save Editor", "Randomizer", "Warp", "Cheats", "Gameplay",
                                       "Cosmetics", "Controls", "Quit"};
         static const int order[] = {8, 0, 1, 6, 7, 3, 5, 4, 2, 9};  // Controls, Video, Audio, Gameplay, Cosmetics,
                                                                     // Randomizer, Cheats, Warp, Save Editor, Quit
-        for (int i : order)  // (Quit: in game only - the start screen has its own QUIT, and an eleventh tab cut names short)
-            if (i != 9 || !prelaunch) tabs[ntabs++] = {names[i], i, in_game || (i != 2 && i != 4 && i != 5)};
+        for (int i : order) tabs[ntabs++] = {names[i], i};
     }
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
-    if (!tabs[cur].on) cur = 0;
-    // L/R (or Q/E) switch tabs, skipping greyed-out ones (not while typing: Q / E are letters then, and the on-screen
-    // keyboard has the controller)
     if (g_tab_request_ext >= 0) { g_tab_request = g_tab_request_ext; g_tab_request_ext = -1; }
     bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();
     static int focused_tab = -99;  // the tab the controller's cursor is on (from the frame before; -99: none)
@@ -1285,8 +1214,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
         int step = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
                  : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1 : 0;
         if (step) {
-            int i = cur;
-            do i = (i + step + ntabs) % ntabs; while (!tabs[i].on);
+            int i = (cur + step + ntabs) % ntabs;
             g_tab_request = tabs[i].id;
             // the cursor goes onto the new tab (left behind on the tab bar, A on it switched straight back - user
             // 2026-10-11; left in the old page, it stayed on a row that is gone, and Down went on from where that row
@@ -1326,11 +1254,10 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTabListScrollingButtons)) {
         for (int k = 0; k < ntabs; k++) {
             const Tab &t = tabs[k];
-            ImGuiTabItemFlags f = g_tab_request == t.id && t.on ? ImGuiTabItemFlags_SetSelected : 0;
+            ImGuiTabItemFlags f = g_tab_request == t.id ? ImGuiTabItemFlags_SetSelected : 0;
             char lbl[80];
             // (the tab's id after ###: its label changes with the language, its selection mustn't)
-            snprintf(lbl, sizeof lbl, menu_la_tabs ? (prelaunch ? " %s ###t%d" : "  %s  ###t%d") : "   %s   ###t%d", t.name, t.id);
-            ImGui::BeginDisabled(!t.on);  // (out of the game: Save Editor, Warp, Cheats)
+            snprintf(lbl, sizeof lbl, menu_la_tabs ? "  %s  ###t%d" : "   %s   ###t%d", t.name, t.id);
             // focus (controller / keyboard): the tab lights up a little with a gold bar along its bottom, instead of
             // ImGui's outline (it sits 4 px outside the tab and the tab bar's clipping could cut its top off on macOS)
             // (focused_tab: from the frame before - colours go in before the tab is drawn)
@@ -1340,7 +1267,6 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                 ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(1, 1, 1, 0.14f));
                 ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(1, 1, 1, 0.14f));
             }
-            if (g_focus_tab == -1 && !prelaunch) g_focus_tab = 8;  // (no Prelaunch in game: Controls, the first tab)
             bool focus_here = g_focus_tab == t.id || (g_focus_tab == -100 && t.id == g_tab);
             bool open = ImGui::BeginTabItem(lbl, NULL, f);
             ImGui::PopStyleColor(lit ? 3 : 1);
@@ -1359,7 +1285,6 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
             }
             if (ImGui::IsItemFocused()) focused_tab = t.id;
             else if (focused_tab == t.id) focused_tab = -99;
-            ImGui::EndDisabled();
             if (open) {
                 if (t.id != g_shown_tab) g_shown_tab = t.id, g_page_fresh = true, g_page_focus_next = false;
                 g_tab = t.id;
@@ -1372,9 +1297,8 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                     ImGui::SetNavCursorVisible(true);
                 }
                 switch (t.id) {
-                case -1: prelaunch(scale); break;
-                case 0: tab_display(in_game); break;
-                case 11: tab_video_advanced(in_game); break;
+                case 0: tab_display(); break;
+                case 11: tab_video_advanced(); break;
                 case 1: tab_audio(); break;
                 case 2:
                     if (game_in_play()) save_editor_draw(scale);
@@ -1386,10 +1310,11 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                 case 6: difficulty_draw(scale); break;
                 case 7: tab_cosmetics(); break;
                 case 8: controls_tab_draw(scale); break;
-                case 9: tab_quit(scale, in_game); break;
+                case 9: tab_quit(scale); break;
                 case 10: tab_game(); break;
+                case 12: ceus_cheats_draw(scale); break;
                 }
-                static const char *scroll_test = getenv("LARECOMP_MENU_SCROLL");  // test hook: page scroll, 0..1
+                static const char *scroll_test = getenv("CEUS_MENU_SCROLL");  // test hook: page scroll, 0..1
                 if (scroll_test) ImGui::SetScrollY(ImGui::GetScrollMaxY() * (float)atof(scroll_test));
                 // no enabled option row took the cursor: the page's first control, next frame (SetKeyboardFocusHere:
                 // the first item that takes the cursor, in order)
@@ -1410,17 +1335,6 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                       ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp, false) || ImGui::IsKeyPressed(ImGuiKey_UpArrow, false));
     for (int k = 0; k < ntabs; k++)
         if (tabs[k].id == g_tab) focus_check(down1, up1, down, focused_tab, g_tab, tabs[k].name);
-}
-
-void menu_tabs_draw(float scale, ImFont *font, ImFont *font_big, bool in_game, void (*prelaunch)(float)) {
-    ImFont *f0 = g_font, *f1 = g_font_big;
-    g_font = font, g_font_big = font_big;
-    ImGuiStyle saved = ImGui::GetStyle();  // the menu's look (the start screen has its own style)
-    style_init();
-    ImGui::GetStyle().ScaleAllSizes(scale);
-    tabs_body(scale, in_game, prelaunch);
-    ImGui::GetStyle() = saved;
-    g_font = f0, g_font_big = f1;
 }
 
 static void perf_right_str(const char *s, bool dim) {
@@ -1467,7 +1381,7 @@ static void perfmon_draw(const ImVec2 &display, float scale) {
     }
 
     if (mode == 2) {
-        // Mode 2: Full TotK Recomp Performance Monitor (3 auto-sized tables + graph + hardware footer)
+        // Mode 2: Full Performance Monitor (3 auto-sized tables + graph + hardware footer)
         ImGui::SetNextWindowPos(ImVec2(display.x - 12.0f * scale, 12.0f * scale), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
         ImGui::SetNextWindowBgAlpha(0.65f);
         ImGui::Begin("##perf", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
@@ -1481,7 +1395,7 @@ static void perfmon_draw(const ImVec2 &display, float scale) {
                      ram_c(0.80f, 0.45f, 0.70f, 1.0f), fps_c(0.95f, 0.95f, 0.95f, 1.0f),
                      wait_c(0.93f, 0.76f, 0.33f, 1.0f), pic_c(0.62f, 0.70f, 0.95f, 1.0f);
 
-        ImGui::TextDisabled("%s", TR("PLA Recomp 0.0.19, game 1.1.1", "PLA Recomp 0.0.19, jogo 1.1.1"));
+        ImGui::TextDisabled(TR("Ceus %s, game 1.1.1", "Ceus %s, jogo 1.1.1"), rt_version());
 
         if (ImGui::BeginTable("##perft", 4, ImGuiTableFlags_SizingFixedFit)) {
             float w0 = ImGui::CalcTextSize(TR("Frame", "Quadro")).x + 8.0f * scale;
@@ -1566,10 +1480,8 @@ static void perfmon_draw(const ImVec2 &display, float scale) {
                      s.scaler == 2 ? "AMD FSR 1" :
                      s.scaler == 4 ? TR("downscale", "redução") :
                      s.scaler == 1 ? TR("bilinear", "bilinear") : TR("none (1:1)", "nenhuma (1:1)"));
-            snprintf(v[4], sizeof v[4], "%s",
-                     g_settings.framegen ? (g_settings.fps60 ? "120 FPS (FG 2x)" : "60 FPS (FG 2x)") :
-                     (g_settings.fps60 ? "60 FPS" : "30 FPS"));
-            snprintf(v[5], sizeof v[5], "%s", g_settings.vsync == 1 ? "VSync (FIFO)" : g_settings.vsync == 2 ? TR("Unlimited", "Sem limite") : TR("Low latency", "Baixa latência"));
+            snprintf(v[4], sizeof v[4], "30 FPS");
+            snprintf(v[5], sizeof v[5], "%s", g_settings.vsync == 1 ? "VSync (FIFO)" : g_settings.vsync == 2 ? TR("Immediate", "Imediato") : TR("Low latency", "Baixa latência"));
 
             const char *labels[6] = {
                 TR("Window", "Janela"),
@@ -1640,7 +1552,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     double now = SDL_GetTicks() / 1000.0;
     io.DeltaTime = last > 0 && now > last ? (float)(now - last) : 1.0f / 60;
     last = now;
-    if (g_ov_cache < 0) g_ov_cache = !getenv("LARECOMP_OVERLAY_CACHE") || atoi(getenv("LARECOMP_OVERLAY_CACHE")) != 0;
+    if (g_ov_cache < 0) g_ov_cache = !getenv("CEUS_OVERLAY_CACHE") || atoi(getenv("CEUS_OVERLAY_CACHE")) != 0;
     char key[sizeof g_ov_key];
     key[0] = 0;
     if (g_ov_cache) {
@@ -1732,7 +1644,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     }
 
     if (open) {
-        // dim the game behind the menu (towards the start screen's night blue)
+        // dim the game behind the menu
         ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(4, 10, 19, 150));
         float w = fminf(io.DisplaySize.x * 0.9f, 1500 * scale), h = io.DisplaySize.y - 2 * 18 * scale;  // (all the height: a slim margin)
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -1741,25 +1653,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImFont *keep_big = g_font_big;  // (the window in the menu's font; header() uses g_font_big)
         g_font_big = g_menu_font_big;
         ImGui::PushFont(g_menu_font);
-        // header as on the start screen's Settings: the title, and a close X in the corner (B / Esc too). ("Title
-        // screen" - rt_request_reboot(RT_REBOOT_TITLE) - is to find a new home; user 2026-10-11.)
-        {   // PLA Recomp's mark (the golden Arceus ring with an A), then the title
-            float u = ImGui::GetFontSize() * 1.15f / 30;
-            ImVec2 o = ImGui::GetCursorScreenPos();
-            o.y += ImGui::GetFontSize() * 0.35f;
-            auto Q = [&](float x, float y) { return ImVec2(o.x + x * u, o.y + y * u); };
-            ImDrawList *dl = ImGui::GetWindowDrawList();
-            dl->AddCircle(Q(15, 15), 13 * u, IM_COL32(242, 181, 68, 255), 32, 2 * u);
-            dl->AddLine(Q(15, 2), Q(15, 28), IM_COL32(242, 181, 68, 255), 1.5f * u);
-            dl->AddLine(Q(2, 15), Q(28, 15), IM_COL32(242, 181, 68, 255), 1.5f * u);
-            ImVec2 a_pts[] = {Q(9.5f, 22), Q(15, 8), Q(20.5f, 22)};
-            dl->AddPolyline(a_pts, 3, IM_COL32(238, 243, 246, 255), 0, 2.2f * u);
-            dl->AddLine(Q(11.5f, 17), Q(18.5f, 17), IM_COL32(238, 243, 246, 255), 2.0f * u);
-            ImGui::Dummy(ImVec2(32 * u, 1));
-            ImGui::SameLine();
-        }
         ImGui::PushFont(g_font_big);
-        ImGui::TextColored(ImVec4(0.95f, 0.71f, 0.27f, 1), "%s", TR("Settings", "Configurações"));
+        ImGui::TextColored(ImVec4(0.95f, 0.71f, 0.27f, 1), "%s", TR("Ceus Settings", "Configurações do Ceus"));
         ImGui::PopFont();
         {
             float bx = 44 * scale;
@@ -1779,7 +1674,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         }
 
         bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();  // (before the
-        tabs_body(scale, true, NULL);                                                                          //  pages run)
+        tabs_body(scale);                                                                          //  pages run)
         // B with nothing focused-deeper closes the menu (not the Esc / B that ends typing: typing is from the frame
         // before, so it's still true the frame a field lets go)
         if (!any_popup && !typing && !ui_text_busy() && !controls_ui_took_back() && !rando_tab_took_back() &&

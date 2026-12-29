@@ -1,6 +1,6 @@
 // Builds the game code library (runtime/gamelib.h) on the player's machine, from their own game files: the generator
-// (tools/gen.py; shipped frozen as lasgen/) turns exefs/main and exefs/sdk into C, the bundled compiler (zig/) builds
-// that into <game_dir>/lasgame.*. The compiled pieces are kept in <game_dir>/.gamebuild: an update compiles only the
+// (tools/gen.py; shipped frozen as ceusgen/) turns exefs/main and exefs/sdk into C, the bundled compiler (zig/) builds
+// that into <game_dir>/ceusgame.*. The compiled pieces are kept in <game_dir>/.gamebuild: an update compiles only the
 // pieces whose generated C changed.
 #pragma once
 #include <stdbool.h>
@@ -19,6 +19,9 @@ typedef struct {
 
 // Builds it (a few minutes). false: why says what went wrong (details in the log).
 bool gamebuild_run(const char *game_dir, const GameBuildOpts *opts, char *why, size_t why_size);
+// The live build log (the start screen's "Show log"): the last lines of what the build is doing, oldest first, one per
+// line with the time since it started. Safe from any thread while gamebuild_run runs; returns the length written.
+size_t gamebuild_log_text(char *out, size_t cap);
 // After a failed gamebuild_run: a helper was killed by a signal (e.g. out of memory); why then says so, for the player.
 bool gamebuild_killed(void);
 // The generator and the compiler are there (shipped builds; a source checkout with tools/venv and clang).

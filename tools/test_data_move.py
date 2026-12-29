@@ -1,7 +1,7 @@
 """Moving the data folder (runtime/paths.c): copy, check, switch, remove the old copy - and a move cut off at any step
 never loses data: the next start finds all of it in the old or the new folder, and tidies up the other.
 Builds tools/test_data_move.c with the real paths.c and this platform's file; scratch folders only.
-LARECOMP_TEST_OTHER_FS=<folder on another drive>: also moves there (a real copy, not hard links)."""
+CEUS_TEST_OTHER_FS=<folder on another drive>: also moves there (a real copy, not hard links)."""
 import hashlib
 import os
 from pathlib import Path
@@ -26,8 +26,8 @@ elif sys.platform == 'darwin':
 extra = {'macos': ['-framework', 'CoreFoundation'], 'linux': ['-pthread', '-ldl'],
          'windows': ['-D_FILE_OFFSET_BITS=64', '-D_POSIX_THREAD_SAFE_FUNCTIONS', '-D_CRT_RAND_S',
                      '-DWIN32_LEAN_AND_MEAN', '-DNOMINMAX', '-lwinmm', '-lole32', '-lshell32', '-lcomdlg32', '-luuid', '-ladvapi32']}[plat]
-NOTES = ('.lasrecomp_move_to', '.lasrecomp_move_from', '.lasrecomp_incomplete')
-ENTRIES = ('save', 'rando', 'larecomp.ini', 'fonts', 'cache', 'extracted')
+NOTES = ('.ceus_move_to', '.ceus_move_from', '.ceus_incomplete')
+ENTRIES = ('save', 'rando', 'ceus.ini', 'fonts', 'cache', 'extracted')
 
 
 def populate(d: Path):
@@ -39,7 +39,7 @@ def populate(d: Path):
     put('save/slot0/zelda.sav', 300_000)
     put('rando/My Seed/settings.json', 2_000)
     put('rando/My Seed/save/slot0/zelda.sav', 300_000)
-    put('larecomp.ini', 1_500)
+    put('ceus.ini', 1_500)
     put('fonts/nintendo_udsg-r_std_003.bfttf', 50_000)
     put('cache/shaders.bin', 3_000_000)
     for i in range(24):
@@ -85,8 +85,8 @@ with tempfile.TemporaryDirectory() as directory:
     home.mkdir()
     populate(home)
     want = snapshot(home)
-    env = dict(os.environ, LARECOMP_DATA_HOME=str(home))
-    env.pop('LARECOMP_DATA_ROOT', None)
+    env = dict(os.environ, CEUS_DATA_HOME=str(home))
+    env.pop('CEUS_DATA', None)
 
     def run(*args, stall=False, extra_env=None):
         p = subprocess.Popen([str(exe), *map(str, args)], cwd=start, env=dict(env, **(extra_env or {})),
@@ -111,6 +111,17 @@ with tempfile.TemporaryDirectory() as directory:
         assert got == want, f'{why}: data in {where} differs: ' + \
             str(sorted(set(got.items()) ^ set(want.items()))[:6])
 
+    # The launcher's persistent data directory wins over the install folder, including on update.
+    managed = S / 'launcher data'
+    managed.mkdir()
+    (managed / 'larecomp.ini').write_text('old settings')
+    launch = dict(CEUS_DATA=str(managed))
+    assert Path(run('root', extra_env=launch)['ROOT']) == managed.resolve()
+    assert (managed / 'ceus.ini').read_text() == 'old settings'
+    (managed / 'ceus.ini').write_text('new settings')
+    run('root', extra_env=launch)
+    assert (managed / 'ceus.ini').read_text() == 'new settings'
+    assert (managed / 'larecomp.ini').read_text() == 'old settings'
     assert root() == home
     # the offer for a picked folder
     (S / 'misc').mkdir()
@@ -121,15 +132,15 @@ with tempfile.TemporaryDirectory() as directory:
     t = run('target', home / 'save')
     assert t['REFUSE'] == 'That folder is inside the data folder.', t
     t = run('target', S / 'misc')
-    assert Path(t['PATH']) == S / 'misc' / 'LAS Recomp' and not t['REFUSE'] and t['HAS_DATA'] == '0', t
+    assert Path(t['PATH']) == S / 'misc' / 'Ceus' and not t['REFUSE'] and t['HAS_DATA'] == '0', t
     t = run('target', S / 'empty')
     assert Path(t['PATH']) == S / 'empty' and not t['REFUSE'] and int(t['BYTES']) > 10_000_000, t
-    print('target: the folder itself when empty, a "LAS Recomp" folder in a full one; the data folder and folders '
+    print('target: the folder itself when empty, a "Ceus" folder in a full one; the data folder and folders '
           'in it refused')
 
-    for links in (True, False):  # (same drive: hard links; LARECOMP_MOVE_NO_LINKS: copied as to another drive)
+    for links in (True, False):  # (same drive: hard links; CEUS_MOVE_NO_LINKS: copied as to another drive)
         if not links:
-            env['LARECOMP_MOVE_NO_LINKS'] = '1'
+            env['CEUS_MOVE_NO_LINKS'] = '1'
         how = 'hard links' if links else 'copies'
         dst = S / ('dst_links' if links else 'dst_copy')
         # cut off while copying, then while checking: the old folder stays in use, the unfinished copy goes
@@ -148,11 +159,11 @@ with tempfile.TemporaryDirectory() as directory:
         check_in(home, f'{how}: moved back')
         assert ours_left(dst) == [] and not (home / 'data_root.txt').exists()
         print(f'move ({how}): cut off while copying, checking or removing - the data is whole in one folder')
-    env.pop('LARECOMP_MOVE_NO_LINKS')
+    env.pop('CEUS_MOVE_NO_LINKS')
 
-    other = os.environ.get('LARECOMP_TEST_OTHER_FS')
+    other = os.environ.get('CEUS_TEST_OTHER_FS')
     if other:
-        dst = Path(other) / f'lasrecomp-move-test-{os.getpid()}'
+        dst = Path(other) / f'ceus-move-test-{os.getpid()}'
         run('move', dst, 0, stall=True)
         check_in(home, 'other drive: cut off while copying')
         assert ours_left(dst) == []

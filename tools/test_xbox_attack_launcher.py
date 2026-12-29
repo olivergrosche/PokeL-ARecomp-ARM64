@@ -8,7 +8,7 @@ import tempfile
 ROOT=Path(__file__).resolve().parents[1]
 source=(ROOT/'runtime/ui/launcher.mm').read_text(encoding='utf-8')
 start=source.index('#define PROMPTS_VERSION')
-stop=source.index('// progress (the overlay',start)
+stop=source.index('// Import into a new directory',start)
 code=r'''
 #include <assert.h>
 #include <atomic>
@@ -56,18 +56,18 @@ int main(void) {
     write("game/romfs.bin","synthetic");write("game/exefs/main",std::string(128,'x'));
     available=false;assert(!prompts_wanted());available=true;
     // Existing installs may already have controller icons: still prepare Xbox.
-    marked("textures/prompts/.made",1);assert(prompts_wanted());
-    write(XBOX_ATTACK_STATUS,prompts_stamp());assert(prompts_wanted());
-    marked(XBOX_ATTACK_STATUS,2);assert(prompts_wanted());
+    marked("textures/prompts/.made",1);assert(xbox_layout_wanted());
+    write(XBOX_ATTACK_STATUS,prompts_stamp());assert(xbox_layout_wanted());
+    marked(XBOX_ATTACK_STATUS,2);assert(xbox_layout_wanted());
     // A known unsupported source is remembered, so icons are not regenerated forever.
-    marked(XBOX_ATTACK_STATUS,0);assert(!prompts_wanted());
+    marked(XBOX_ATTACK_STATUS,0);assert(!xbox_layout_wanted());
     // Positive status without assets or with corrupt metadata must be repaired.
-    marked(XBOX_ATTACK_STATUS,1);assert(prompts_wanted());write(XBOX_ATTACK_METADATA,"truncated");assert(prompts_wanted());
+    marked(XBOX_ATTACK_STATUS,1);assert(xbox_layout_wanted());write(XBOX_ATTACK_METADATA,"truncated");assert(xbox_layout_wanted());
     uint8_t meta[80]={0};memcpy(meta,"ZAXBOX01",8);
     uint64_t values[]={512,1,0,16,1,32,64,96,128};
     for(int i=0;i<9;i++)put64(meta+8+8*i,values[i]);
     write(XBOX_ATTACK_METADATA,std::string((char *)meta,sizeof meta));
-    write(XBOX_ATTACK_HOST,std::string(512,'x'));assert(!prompts_wanted());
+    write(XBOX_ATTACK_HOST,std::string(512,'x'));assert(!xbox_layout_wanted());
     std::string before=prompts_stamp();write("game/romfs.bin","new source with another size");
     assert(prompts_stamp()!=before && prompts_wanted());
     marked("textures/prompts/.made",1);marked(XBOX_ATTACK_STATUS,1);assert(!prompts_wanted());
@@ -79,16 +79,22 @@ int main(void) {
     before=prompts_stamp();g_bind_pad[0]=1;assert(prompts_stamp()!=before && prompts_wanted());
     marked("textures/prompts/.made",1);marked(XBOX_ATTACK_STATUS,0);assert(!prompts_wanted());
     unlink(XBOX_ATTACK_STATUS);marked("textures/prompts.tried",3);assert(!prompts_wanted());reset_attempts();
-    g_settings.xbox_attack_layout=false;launcher_prompts_kick("game");assert(spawned==1 && !waited);
+    // Xbox is independent of the optional prompt generator. Existing bundled icons
+    // must not force the layout on, and activation waits for the layout-only job.
+    g_settings.xbox_attack_layout=false;launcher_prompts_kick("game");assert(!spawned);
+    g_settings.xbox_attack_layout=true;
+    launcher_prompts_kick("game");assert(spawned==1 && waited==1 && !killed);
     bool flag=false,romfs=false;
     for(size_t i=0;i<last_args.size();i++) {
-        if(last_args[i]=="--xbox-attack-layout")flag=true;
+        if(last_args[i]=="--xbox-attack-layout-only")flag=true;
         if(last_args[i]=="--romfs" && i+1<last_args.size() && last_args[i+1]=="game/romfs.bin")romfs=true;
     }
-    assert(flag && romfs);reset_attempts();g_settings.xbox_attack_layout=true;
-    launcher_prompts_kick("game");assert(spawned==2 && waited==2 && !killed); // wait existing process, then missing assets
-    assert(make_prompts(true) && waited==3); // normal setup waits for the shipped helper
-    reset_attempts();xbox_layout_before_play();assert(spawned==4 && waited==4); // normal PLAY path, too
+    assert(flag && romfs);
+    marked(XBOX_ATTACK_STATUS,0);
+    launcher_prompts_kick("game");assert(spawned==1); // unsupported layout remembered
+    assert(make_prompts(true) && waited==2);
+    assert(last_args[0]=="packaged-helper.exe");
+    assert(last_args[3]=="--settings" && last_args[4]=="ceus.ini");
     puts("PASS: existing install, missing/corrupt resources, unsupported caching, game/binding updates, retry cap, automatic argv and enabled-boot waiting");
 }
 '''
@@ -96,13 +102,14 @@ with tempfile.TemporaryDirectory(prefix='xbox-launcher-') as td:
     tmp=Path(td);c=tmp/'test.cpp';c.write_text(code,encoding='utf-8')
     exe=tmp/('test.exe' if os.name=='nt' else 'test')
     subprocess.run(shlex.split(os.environ.get('CXX','clang++'))+['-std=c++17','-O2','-I',str(ROOT),str(c),'-o',str(exe)],check=True)
-    subprocess.run([str(exe)],cwd=tmp,check=True)
-assert 'make_prompts(true);' in source[source.index('check:\n'):source.index('done:\n',source.index('check:\n'))]
-assert 'xbox_layout_before_play();' in source[source.index('// play: hand the window to the game'):]
+    subprocess.run([str(exe)],cwd=tmp,check=True,env=dict(os.environ,CEUS_PROMPTS='1',CEUS_SETTINGS=''))
+assert 'make_prompts(true);' in source[source.index('extern "C" int launcher_prepare'):]
+assert 'xbox_layout_before_play();' in source[source.index('extern "C" void launcher_prompts_kick'):stop]
+assert 'launcher_prompts_kick(root);' in (ROOT/'runtime/main.c').read_text(encoding='utf-8')
 ui=(ROOT/'runtime/ui/controls_ui.mm').read_text(encoding='utf-8')
 assert 'TR("Xbox attack layout", "Layout de golpes Xbox")' in ui
-spec=(ROOT/'tools/zaprompts.spec').read_text(encoding='utf-8')
-dist=(ROOT/'tools/za/dist.sh').read_text(encoding='utf-8')
+spec=(ROOT/'tools/ceusprompts.spec').read_text(encoding='utf-8')
+dist=(ROOT/'tools/ceus/dist.sh').read_text(encoding='utf-8')
 assert "hiddenimports=['xbox_attack_layout']" in spec and '--xbox-attack-layout-version' in dist
-assert 'cp -R build/helper/zaprompts' in dist
+assert 'cp -R build/helper/ceusprompts' in dist
 print('PASS: setup integration, PT/EN option and release helper inclusion/gate')

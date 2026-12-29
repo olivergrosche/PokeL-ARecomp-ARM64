@@ -30,14 +30,14 @@ static bool lazy_commit(uint64_t a) {
     // No VirtualQuery first, unless a watch is armed: it measures the run of like pages from `a` - the window's whole
     // committed part, GBs - and took ~15 ms (Pokémon Z-A: every first touch of a chunk while a battle loads, seconds
     // of them). The window is one reservation, never freed, its pages reserved or committed read-write: a second
-    // commit is a no-op (the race below: the access is retried). Only a page protected on purpose (LARECOMP_WATCH)
+    // commit is a no-op (the race below: the access is retried). Only a page protected on purpose (CEUS_WATCH)
     // must stay as it is - a commit makes it read-write again.
     extern uint64_t g_watch_lo;
     if (!g_watch_lo) return VirtualAlloc((void *)(uintptr_t)(a & ~(COMMIT_CHUNK - 1)), COMMIT_CHUNK, MEM_COMMIT, PAGE_READWRITE) != NULL;
     MEMORY_BASIC_INFORMATION mi;
     if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi)) return false;
     // Two threads touching the same uncommitted chunk: the second faulted before the first committed it and now finds
-    // it committed - retry the access. (A page protected on purpose, plat_protect / LARECOMP_WATCH, isn't plain
+    // it committed - retry the access. (A page protected on purpose, plat_protect / CEUS_WATCH, isn't plain
     // read-write and still goes on to the fault watch.) Fix from letsgo-recomp.
     if (mi.State == MEM_COMMIT) return (mi.Protect & 0xFF) == PAGE_READWRITE && !(mi.Protect & PAGE_GUARD);
     if (mi.State != MEM_RESERVE) return false;
@@ -71,7 +71,7 @@ static LONG CALLBACK vectored_handler(EXCEPTION_POINTERS *ep) {
 static bool g_write_watch;
 
 // (the reservation failed: main.c starts the process again) what holds part of the range, for the new process's log
-// (main.c, LARECOMP_REEXEC_WHY: this one can't log yet). Windows places heaps, stacks and DLLs' allocations at random
+// (main.c, CEUS_REEXEC_WHY: this one can't log yet). Windows places heaps, stacks and DLLs' allocations at random
 // addresses in the lower terabyte (high-entropy ASLR), so now and then one lands in the guest's 12.5 GB.
 static void note_guest_conflict(uint64_t lo, uint64_t hi) {
     char why[200];
@@ -92,15 +92,15 @@ static void note_guest_conflict(uint64_t lo, uint64_t hi) {
         if (end <= a) break;
         a = end;
     }
-    _putenv_s("LARECOMP_REEXEC_WHY", why);
+    _putenv_s("CEUS_REEXEC_WHY", why);
 }
 
 // Write watch under Wine: no kernel dirty bits there - each watched page is write-protected and its first write after a
 // reset is a fault Wine's signal handler takes (with FEX on Android, GameHub: far dearer still). Pokémon Legends Arceus
 // loading its world writes GBs: a frame every ~10 s. So under Wine none, as on macOS (the renderer then goes without
-// page write tracking: exec.c pt_init). LARECOMP_WRITE_WATCH=1 / =0: on / off anywhere.
+// page write tracking: exec.c pt_init). CEUS_WRITE_WATCH=1 / =0: on / off anywhere.
 static bool want_write_watch(void) {
-    const char *e = getenv("LARECOMP_WRITE_WATCH");
+    const char *e = getenv("CEUS_WRITE_WATCH");
     if (e && *e) return atoi(e) != 0;
     HMODULE nt = GetModuleHandleA("ntdll.dll");
     return !(nt && GetProcAddress(nt, "wine_get_version"));
@@ -136,14 +136,14 @@ bool plat_mem_usage(uint64_t *process, uint64_t *guest) {
     *process = pc.PrivateUsage;
     *guest = 0;  // (0: not counted)
     MEMORY_BASIC_INFORMATION mi;
-    // The guest's share only with LARECOMP_MEM_SPLIT=1: counting it walks the window's regions, and VirtualQuery over
+    // The guest's share only with CEUS_MEM_SPLIT=1: counting it walks the window's regions, and VirtualQuery over
     // GBs of them held up the other threads' memory calls - a 63 ms frame each minute, from any thread
     static int split = -1;
-    if (split < 0) split = getenv("LARECOMP_MEM_SPLIT") != NULL;
+    if (split < 0) split = getenv("CEUS_MEM_SPLIT") != NULL;
     for (uint64_t a = g_lo; split && a < g_hi && VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi); a = (uint64_t)(uintptr_t)mi.BaseAddress + mi.RegionSize)
         if (mi.State == MEM_COMMIT) *guest += mi.RegionSize;
-    static int map_once;  // LARECOMP_MEM_MAP=1 (debug): the largest private allocations outside the guest window, once
-    if (!map_once++ && getenv("LARECOMP_MEM_MAP")) {
+    static int map_once;  // CEUS_MEM_MAP=1 (debug): the largest private allocations outside the guest window, once
+    if (!map_once++ && getenv("CEUS_MEM_MAP")) {
         struct { uint64_t base, size; } top[16] = {{0}};
         uint64_t cur = 0, sz = 0;
         for (uint64_t a = 0x10000; VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi); a = (uint64_t)(uintptr_t)mi.BaseAddress + mi.RegionSize) {
@@ -266,7 +266,7 @@ void plat_thread_guest(int prio) { (void)prio; }  // (the OS's default schedulin
 // CPU sets of the faster cores (EfficiencyClass above the lowest). Selected CPU sets are a soft preference, never a
 // hard pin, and they are only the cores the process affinity allows: when the affinity already excludes the E-cores
 // (or the P-cores), nothing is selected, so an affinity-limited run (e.g. 0xF) schedules exactly as before.
-// Not hybrid: no CPU sets. LARECOMP_PCORE=0: none of this (the process-wide opt-out in plat_init stays).
+// Not hybrid: no CPU sets. CEUS_PCORE=0: none of this (the process-wide opt-out in plat_init stays).
 static INIT_ONCE pcore_once = INIT_ONCE_STATIC_INIT;
 static bool pcore_off;
 static ULONG *pcore_ids;  // the selected CPU set ids (NULL: no selection)
@@ -275,10 +275,10 @@ static const char *pcore_how = "";
 
 static BOOL CALLBACK pcore_init(PINIT_ONCE o, PVOID p, PVOID *c) {
     (void)o, (void)p, (void)c;
-    const char *e = getenv("LARECOMP_PCORE");
+    const char *e = getenv("CEUS_PCORE");
     if (e && *e && atoi(e) == 0) {
         pcore_off = true;
-        fprintf(stderr, "[pcore] off (LARECOMP_PCORE=0): default scheduling, thread power throttling unchanged\n");
+        fprintf(stderr, "[pcore] off (CEUS_PCORE=0): default scheduling, thread power throttling unchanged\n");
         return TRUE;
     }
     ULONG len = 0;
@@ -343,9 +343,9 @@ void plat_thread_perf_core(int role) {
     // Above the game's own threads (all normal priority, dozens - its job workers busy half the time): the frame's
     // threads - the game thread, the render thread and the recorder - lose the CPU to them less often; a preempted
     // render thread missed a refresh, the frame shown twice (Pokémon Z-A on 8 cores: a present ~28 ms late every
-    // ~2 s). LARECOMP_THREAD_PRIO=0: normal priority, as before.
+    // ~2 s). CEUS_THREAD_PRIO=0: normal priority, as before.
     static int prio = -1;
-    if (prio < 0) prio = !getenv("LARECOMP_THREAD_PRIO") || atoi(getenv("LARECOMP_THREAD_PRIO")) != 0;
+    if (prio < 0) prio = !getenv("CEUS_THREAD_PRIO") || atoi(getenv("CEUS_THREAD_PRIO")) != 0;
     if (prio) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     InitOnceExecuteOnce(&pcore_once, pcore_init, NULL, NULL);
     if (pcore_off) return;
@@ -370,7 +370,8 @@ void plat_thread_realtime(uint64_t period_ns) {
 int plat_thread_realtime_check(uint64_t period_ns) { (void)period_ns; return -1; }
 
 // ---- process
-// GUI launches keep their own append-only log; lasrecomp.log names the latest run, with five recent backups.
+// GUI launches keep their own append-only log; Ceus.log names the latest run, with five recent runs kept as
+// Ceus-<date>_<time>.log.
 // A launcher and the game it starts share one session, so another launch cannot truncate either writer.
 static char g_log_path[MAX_PATH], g_log_latest[MAX_PATH];
 static char g_log_tag[MAX_PATH + 16];
@@ -394,11 +395,11 @@ static int newest_log(const void *a, const void *b) {
     int time = CompareFileTime(&y->created, &x->created);
     return time ? time : strcmp(y->name, x->name);
 }
-static bool session_log_name(const char *name) {  // lasrecomp-backup-<filetime hex>-<pid>.log
-    if (strncmp(name, "lasrecomp-backup-", 17)) return false;
-    const char *p = name + 17;
-    while ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || *p == '-') p++;
-    return p > name + 17 && !strcmp(p, ".log");
+static bool session_log_name(const char *name) {  // Ceus-<YYYY-MM-DD_HH-MM-SS>[-<n>].log (or -<hex>: a kept old one)
+    if (strncmp(name, "Ceus-", sizeof "Ceus-" - 1)) return false;
+    const char *p = name + (sizeof "Ceus-" - 1);
+    while ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || *p == '-' || *p == '_') p++;
+    return p > name + (sizeof "Ceus-" - 1) && !strcmp(p, ".log");
 }
 static void keep_legacy_log(const char *dir) {
     WIN32_FILE_ATTRIBUTE_DATA old;
@@ -413,7 +414,7 @@ static void keep_legacy_log(const char *dir) {
         ReadFile(old_file, old_tag, sizeof old_tag - 1, &got, NULL); CloseHandle(old_file);
     }
     char path[MAX_PATH];
-    snprintf(path, sizeof path, "%slasrecomp-backup-*.log", dir);
+    snprintf(path, sizeof path, "%sCeus-*.log", dir);
     WIN32_FIND_DATAA data;
     HANDLE find = FindFirstFileA(path, &data);
     bool kept = false;
@@ -425,16 +426,16 @@ static void keep_legacy_log(const char *dir) {
         while (!kept && FindNextFileA(find, &data));
         FindClose(find);
     }
-    // The first launch after upgrading may only have the old lasrecomp.log; retain that report too.
+    // A latest log no kept run matches (a copy on a filesystem without hard links): retain that report too.
     if (!kept) {
         unsigned long long stamp = ((unsigned long long)old.ftCreationTime.dwHighDateTime << 32) | old.ftCreationTime.dwLowDateTime;
-        if (snprintf(path, sizeof path, "%slasrecomp-backup-%016llx-0.log", dir, stamp) < (int)sizeof path)
+        if (snprintf(path, sizeof path, "%sCeus-%016llx.log", dir, stamp) < (int)sizeof path)
             CopyFileA(g_log_latest, path, TRUE);
     }
 }
 static void prune_logs(const char *dir) {
     char path[MAX_PATH];
-    if (snprintf(path, sizeof path, "%slasrecomp-backup-*.log", dir) >= (int)sizeof path) return;
+    if (snprintf(path, sizeof path, "%sCeus-*.log", dir) >= (int)sizeof path) return;
     WIN32_FIND_DATAA data;
     HANDLE find = FindFirstFileA(path, &data);
     if (find == INVALID_HANDLE_VALUE) return;
@@ -461,7 +462,7 @@ static void prune_logs(const char *dir) {
     free(logs);
 }
 
-// NTFS can give the newest session both names, keeping lasrecomp.log current even after a crash. On filesystems
+// NTFS can give the newest session both names, keeping Ceus.log current even after a crash. On filesystems
 // without hard links, copy on exit instead. The unique session header identifies who owns the latest report;
 // creation times can collide for simultaneous launches. The startup mutex also covers this replacement.
 static void publish_log(void) {
@@ -485,32 +486,50 @@ static void publish_log(void) {
 static void log_to_file_without_console(void) {
     // An inherited pipe/file (tools, terminal) is already somewhere useful. Only the GUI launch needs redirecting.
     // A relaunched game must still join its GUI session and publish its fallback copy on exit.
-    const char *inherited = getenv("LASRECOMP_LOG_FILE");
+    const char *inherited = getenv("CEUS_LOG_FILE");
     bool fresh = !inherited || !*inherited;
     HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
-    if (fresh && err && err != INVALID_HANDLE_VALUE && GetFileType(err) != FILE_TYPE_UNKNOWN) return;
+    if (fresh && !getenv("DITTOBYTE_LAUNCHER") && err && err != INVALID_HANDLE_VALUE && GetFileType(err) != FILE_TYPE_UNKNOWN) return;
     char dir[MAX_PATH];
-    DWORD n = GetModuleFileNameA(NULL, dir, sizeof dir);
-    if (!n || n >= sizeof dir) return;
-    char *slash = strrchr(dir, '\\');
-    if (!slash) return;
-    slash[1] = 0;
-    if (snprintf(g_log_latest, sizeof g_log_latest, "%slasrecomp.log", dir) >= (int)sizeof g_log_latest) return;
+    const char *data = getenv("CEUS_DATA");
+    if (data && *data) {
+        DWORD n = GetFullPathNameA(data, sizeof dir, dir, NULL);
+        if (!n || n + 7 >= sizeof dir) return;
+        CreateDirectoryA(dir, NULL);
+        strcat(dir, "\\");
+    } else {
+        DWORD n = GetModuleFileNameA(NULL, dir, sizeof dir);
+        if (!n || n >= sizeof dir) return;
+        char *slash = strrchr(dir, '\\');
+        if (!slash) return;
+        slash[1] = 0;
+    }
+    if (strlen(dir) + 6 >= sizeof dir) return;
+    strcat(dir, "logs\\");
+    CreateDirectoryA(dir, NULL);
+    if (snprintf(g_log_latest, sizeof g_log_latest, "%sCeus.log", dir) >= (int)sizeof g_log_latest) return;
     unsigned long long hash = 14695981039346656037ull;
     for (const unsigned char *p = (const unsigned char *)g_log_latest; *p; p++) hash = (hash ^ *p) * 1099511628211ull;
-    char mutex[64]; snprintf(mutex, sizeof mutex, "Local\\LASRecomp.logs.%016llx", hash);
+    char mutex[64]; snprintf(mutex, sizeof mutex, "Local\\Ceus.logs.%016llx", hash);
     g_log_mutex = CreateMutexA(NULL, FALSE, mutex);
     if (!lock_logs()) return;
     FILETIME now; GetSystemTimeAsFileTime(&now);
     unsigned long long stamp = ((unsigned long long)now.dwHighDateTime << 32) | now.dwLowDateTime;
-    int used = fresh ? snprintf(g_log_path, sizeof g_log_path, "%slasrecomp-backup-%016llx-%lu.log", dir, stamp,
-                               (unsigned long)GetCurrentProcessId())
-                     : snprintf(g_log_path, sizeof g_log_path, "%s", inherited);
+    SYSTEMTIME lt;
+    GetLocalTime(&lt);
     HANDLE file = INVALID_HANDLE_VALUE;
-    if (used >= 0 && (size_t)used < sizeof g_log_path)
-        file = CreateFileA(g_log_path, GENERIC_READ | FILE_APPEND_DATA | FILE_READ_ATTRIBUTES,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                           fresh ? CREATE_NEW : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    // (this run's name: its start, readable; another launch in the same second gets -2, -3...)
+    for (int k = 1; k <= (fresh ? 9 : 1) && file == INVALID_HANDLE_VALUE; k++) {
+        char sfx[8] = "";
+        if (k > 1) snprintf(sfx, sizeof sfx, "-%d", k);
+        int used = fresh ? snprintf(g_log_path, sizeof g_log_path, "%sCeus-%04u-%02u-%02u_%02u-%02u-%02u%s.log", dir,
+                                    lt.wYear, lt.wMonth, lt.wDay, lt.wHour, lt.wMinute, lt.wSecond, sfx)
+                         : snprintf(g_log_path, sizeof g_log_path, "%s", inherited);
+        if (used >= 0 && (size_t)used < sizeof g_log_path)
+            file = CreateFileA(g_log_path, GENERIC_READ | FILE_APPEND_DATA | FILE_READ_ATTRIBUTES,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                               fresh ? CREATE_NEW : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    }
     if (file == INVALID_HANDLE_VALUE || !log_live_lock(file, false)) {
         if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
         g_log_path[0] = 0; ReleaseMutex(g_log_mutex); return;
@@ -530,13 +549,13 @@ static void log_to_file_without_console(void) {
     _close(fd);
     setvbuf(stderr, NULL, _IONBF, 0);
     _dup2(_fileno(stderr), _fileno(stdout));
-    _putenv_s("LASRECOMP_LOG_FILE", g_log_path);
+    _putenv_s("CEUS_LOG_FILE", g_log_path);
     if (fresh) {
         fputs(g_log_tag, stderr);
         keep_legacy_log(dir);
         char next[MAX_PATH];
         // A shorter name than the session path, which was already checked above.
-        snprintf(next, sizeof next, "%slasrecomp-current-%016llx-%lu.tmp", dir, stamp, (unsigned long)GetCurrentProcessId());
+        snprintf(next, sizeof next, "%sCeus-current-%016llx-%lu.tmp", dir, stamp, (unsigned long)GetCurrentProcessId());
         bool staged = CreateHardLinkA(next, g_log_path, NULL) != 0;
         if (!staged) {
             // Keep the session header in the placeholder too; the full copy at exit preserves it.
@@ -567,8 +586,8 @@ static void require_cpu(void) {
 #else
     __builtin_cpu_init();
     if (__builtin_cpu_supports("sse4.2") && __builtin_cpu_supports("popcnt")) return;
-    MessageBoxA(NULL, "PokeL-ARecomp needs a CPU with SSE4.2 (Intel Core i3/i5/i7 / 2008 or newer, AMD Bulldozer / 2011 or "
-                "newer).", "PokeL-ARecomp", MB_ICONERROR | MB_OK);
+    MessageBoxA(NULL, "Ceus needs a CPU with SSE4.2 (Intel Core i3/i5/i7 / 2008 or newer, AMD Bulldozer / 2011 or "
+                "newer).", "Ceus", MB_ICONERROR | MB_OK);
     ExitProcess(1);
 #endif
 }
@@ -583,13 +602,14 @@ void plat_fatal_notice(void) {
     rt_crash_explain(text, sizeof text, g_log_path);
     if (!g_log_path[0]) return;
     fflush(stderr);
-    MessageBoxA(NULL, text, "PokeL-ARecomp", MB_ICONERROR | MB_OK);
+    extern void rt_crash_dialog(const char *text, const char *log_path);  // runtime/crash_report.c (Report on GitHub)
+    rt_crash_dialog(text, g_log_path);
 }
 
-// (profiling) LARECOMP_SAMPLE=<delay s>,<duration s>: after the delay, a thread samples the instruction pointer of
+// (profiling) CEUS_SAMPLE=<delay s>,<duration s>: after the delay, a thread samples the instruction pointer of
 // every other thread of the process each ~1 ms (suspend, read the context, resume) for the duration, then writes
-// build/samples.txt: "<thread id> <rip> <count>" lines (map the addresses with tools/za/samples.py and nm).
-// LARECOMP_SAMPLE_CALLER=<lo hex>,<hi hex>: samples inside that range (a leaf function such as memcmp) also count the
+// build/samples.txt: "<thread id> <rip> <count>" lines (map the addresses with tools/ceus/samples.py and nm).
+// CEUS_SAMPLE_CALLER=<lo hex>,<hi hex>: samples inside that range (a leaf function such as memcmp) also count the
 // return address on top of the stack, under thread id | 0x80000000 - who calls it.
 #include <tlhelp32.h>
 #define SAMP_TAB (1u << 20)
@@ -602,10 +622,10 @@ static void samp_add(uint64_t rip, uint32_t tid) {
         if (samp[slot].rip == rip && samp[slot].tid == tid) { samp[slot].n++; return; }
     }
 }
-// LARECOMP_SAMPLE_EXEC=1 (with LARECOMP_SAMPLE): only the thread running the game's command lists (plat_sample_focus,
+// CEUS_SAMPLE_EXEC=1 (with CEUS_SAMPLE): only the thread running the game's command lists (plat_sample_focus,
 // from runtime/nvn/vulkan/exec.c), ~1 kHz, each sample its whole call stack (RtlVirtualUnwind) -> build/stacks.txt:
 // "M <base> <size> <module path>" lines, then one "S <rip> <caller> <caller's caller> ..." line per sample
-// (tools/za/stacks.py: self and inclusive time per function). LARECOMP_SAMPLE_EXEC=all: every thread instead, a stack
+// (tools/ceus/stacks.py: self and inclusive time per function). CEUS_SAMPLE_EXEC=all: every thread instead, a stack
 // only when it runs (not waiting inside ntdll / KernelBase / win32u) - who does the work while the game is held up.
 static volatile DWORD g_focus_tid;
 void plat_sample_focus(void) { if (!g_focus_tid) g_focus_tid = GetCurrentThreadId(); }
@@ -613,10 +633,10 @@ void plat_sample_focus(void) { if (!g_focus_tid) g_focus_tid = GetCurrentThreadI
 static DWORD WINAPI stack_sampler(double dur) {
 #if !defined(__x86_64__)  // (its unwinding is x64's: on ARM64 not yet)
     (void)dur;
-    fputs("[sample] LARECOMP_SAMPLE_EXEC: x64 only (ARM64: not yet)", stderr);
+    fputs("[sample] CEUS_SAMPLE_EXEC: x64 only (ARM64: not yet)", stderr);
     return 0;
 #else
-    bool all = !strcmp(getenv("LARECOMP_SAMPLE_EXEC"), "all");
+    bool all = !strcmp(getenv("CEUS_SAMPLE_EXEC"), "all");
     HANDLE hs[256];
     int nh = 0;
     if (all) {
@@ -677,6 +697,16 @@ static DWORD WINAPI stack_sampler(double dur) {
                 if (K32GetModuleInformation(GetCurrentProcess(), mods[i], &mi, sizeof mi) && GetModuleFileNameA(mods[i], path, sizeof path))
                     fprintf(f, "M %llx %lx %s\n", (unsigned long long)(uintptr_t)mi.lpBaseOfDll, mi.SizeOfImage, path);
             }
+        {   // the game code's functions by name ("G <host address> f_<guest address>"): the game library has no symbols
+            // of its own, only the dispatch tables (runtime/dispatch.c rt_host_fn_name) - tools/ceus/stacks.py reads these
+            extern const char *rt_host_fn_name(uint64_t pc, uint64_t *offset);
+            for (size_t i = 0; i < n; i++)
+                for (int d = 0; d < STK_DEPTH && stk[i][d]; d++) {
+                    uint64_t off = 0;
+                    const char *nm = rt_host_fn_name(stk[i][d], &off);
+                    if (nm) fprintf(f, "G %llx %s\n", (unsigned long long)stk[i][d], nm);
+                }
+        }
         for (size_t i = 0; i < n; i++) {
             fputc('S', f);
             for (int d = 0; d < STK_DEPTH && stk[i][d]; d++) fprintf(f, " %llx", (unsigned long long)stk[i][d]);
@@ -693,10 +723,10 @@ static DWORD WINAPI sampler_main(void *arg) {
     double delay = 0, dur = 10;
     sscanf((const char *)arg, "%lf,%lf", &delay, &dur);
     Sleep((DWORD)(delay * 1000));
-    if (getenv("LARECOMP_SAMPLE_EXEC")) return stack_sampler(dur);
+    if (getenv("CEUS_SAMPLE_EXEC")) return stack_sampler(dur);
     samp = calloc(SAMP_TAB, sizeof *samp);
     unsigned long long caller_lo = 0, caller_hi = 0;
-    if (getenv("LARECOMP_SAMPLE_CALLER")) sscanf(getenv("LARECOMP_SAMPLE_CALLER"), "%llx,%llx", &caller_lo, &caller_hi);
+    if (getenv("CEUS_SAMPLE_CALLER")) sscanf(getenv("CEUS_SAMPLE_CALLER"), "%llx,%llx", &caller_lo, &caller_hi);
     DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
     ULONGLONG end = GetTickCount64() + (ULONGLONG)(dur * 1000);
     uint64_t total = 0;
@@ -728,14 +758,14 @@ static DWORD WINAPI sampler_main(void *arg) {
             if (samp[i].n) fprintf(f, "%u %llx %u\n", samp[i].tid, (unsigned long long)samp[i].rip, samp[i].n);
         fclose(f);
     }
-    HMODULE game = GetModuleHandleA("lasgame.dll"), exe = GetModuleHandleA(NULL);
-    fprintf(stderr, "[sample] %llu samples -> build/samples.txt (lasgame.dll at %p, exe at %p)\n", (unsigned long long)total,
+    HMODULE game = GetModuleHandleA("ceusgame.dll"), exe = GetModuleHandleA(NULL);
+    fprintf(stderr, "[sample] %llu samples -> build/samples.txt (ceusgame.dll at %p, exe at %p)\n", (unsigned long long)total,
             (void *)game, (void *)exe);
     return 0;
 }
 
 static DWORD WINAPI notice_thread(LPVOID text) {
-    MessageBoxA(NULL, text, "LAS Recomp", MB_ICONWARNING | MB_OK);
+    MessageBoxA(NULL, text, "Ceus", MB_ICONWARNING | MB_OK);
     free(text);
     return 0;
 }
@@ -799,19 +829,19 @@ void plat_system_info(PlatSysInfo *si) {
     si->threads = (int)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     MEMORYSTATUSEX m = {.dwLength = sizeof m};
     if (GlobalMemoryStatusEx(&m)) si->ram = m.ullTotalPhys;
-#ifdef LARECOMP_ZIP_BUILD
+#ifdef CEUS_ZIP_BUILD
     si->package = "zip";  // (make dist: the release zip)
 #endif
 }
 
-void plat_init(void) {
+void plat_init(bool headless) {
     // abort() (rt_fatal_trace, after the crash dialog) without the C runtime's own "Microsoft Visual C++ Runtime
-    // Library - abort() has been called" box and the Windows error report: the player sees only LAS Recomp's dialog
+    // Library - abort() has been called" box and the Windows error report: the player sees only Ceus's dialog
 #ifdef _WRITE_ABORT_MSG  // (MinGW's stdlib.h declares it with these flags)
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
-    log_to_file_without_console();
-    if (getenv("LARECOMP_SAMPLE")) CreateThread(NULL, 0, sampler_main, getenv("LARECOMP_SAMPLE"), 0, NULL);
+    if (!headless) log_to_file_without_console();
+    if (getenv("CEUS_SAMPLE")) CreateThread(NULL, 0, sampler_main, getenv("CEUS_SAMPLE"), 0, NULL);
     require_cpu();
     _fmode = _O_BINARY;  // fopen/open default to binary (the runtime's "r"/"w" files are binary or LF text)
     _setmode(_fileno(stdout), _O_BINARY);
@@ -935,7 +965,7 @@ void plat_print_backtrace(void) {
         const char *s = plat_symbol(pc, &off);
         if (!s) s = rt_host_fn_name(pc, &off);
         if (s) fprintf(stderr, "  #%-2d %016llx %s+%llx\n", i, (unsigned long long)pc, s, (unsigned long long)off);
-        else fprintf(stderr, "  #%-2d %016llx lasrecomp+%llx\n", i, (unsigned long long)pc,
+        else fprintf(stderr, "  #%-2d %016llx ceus+%llx\n", i, (unsigned long long)pc,
                      (unsigned long long)(pc - exe));
     }
 }
@@ -954,6 +984,9 @@ static LONG WINAPI unhandled_filter(EXCEPTION_POINTERS *ep) {
     if (VirtualQuery((void *)(uintptr_t)ep->ContextRecord->Rsp, &mi, sizeof mi) && mi.State == MEM_COMMIT)
         lr = *(uint64_t *)(uintptr_t)ep->ContextRecord->Rsp;
 #endif
+    // The driver's compiler crashed on a build worker: the game goes on without that pipeline, this thread stays here (#93)
+    extern bool vk_compile_crash_recover(uint64_t pc, const char *what, uint64_t fa) __attribute__((weak));
+    if (vk_compile_crash_recover && vk_compile_crash_recover(CTX_PC(ep->ContextRecord), what, fa)) for (;;) Sleep(INFINITE);
     run_end();  // (the log has the report: not an end without a word)
     rt_fault_report(what, fa, CTX_PC(ep->ContextRecord), lr);
 }
@@ -973,7 +1006,7 @@ void plat_crash_handler_install(void) {
 // ReadProcessMemory, which can't fault, and nothing that could take a lock runs while a thread is suspended).
 // Frames in the game code are named by their guest function (rt_host_fn_name).
 void plat_dump_threads(void) {
-    HMODULE exe = GetModuleHandleA(NULL), game = GetModuleHandleA("lasgame.dll");
+    HMODULE exe = GetModuleHandleA(NULL), game = GetModuleHandleA("ceusgame.dll");
     typedef HRESULT(WINAPI * GetDescFn)(HANDLE, PWSTR *);
     GetDescFn get_desc = (GetDescFn)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetThreadDescription");
     DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
@@ -1029,7 +1062,7 @@ void plat_dump_threads(void) {
             uint64_t off = 0;
             const char *s = m == exe || m == game ? rt_host_fn_name(pc, &off) : plat_symbol(pc, &off);
             if (s) len += snprintf(line + len, sizeof line - len, " %s+%llx", s, (unsigned long long)off);
-            else len += snprintf(line + len, sizeof line - len, " %s+%llx", m == game ? "lasgame" : "lasrecomp",
+            else len += snprintf(line + len, sizeof line - len, " %s+%llx", m == game ? "ceusgame" : "ceus",
                                  (unsigned long long)(pc - (uint64_t)(uintptr_t)m));
             shown++;
         }
@@ -1073,7 +1106,7 @@ static void last_run_report(unsigned long pid) {
         if (render(NULL, ev, 1 /* EvtRenderEventXml */, sizeof xml - 2, xml, &used, &props)) {
             WideCharToMultiByte(CP_UTF8, 0, xml, -1, s, sizeof s, NULL, NULL);
             for (char *c = s; *c; c++) *c = (char)tolower((unsigned char)*c);
-            if (strstr(s, "lasrecomp") && strstr(s, want)) {
+            if (strstr(s, "ceus") && strstr(s, want)) {
                 found = true;
                 char out[1024];
                 int n = snprintf(out, sizeof out, "[system] the last run (process %lu) ended without a report; Windows "
@@ -1234,12 +1267,18 @@ void plat_proc_kill(PlatProc p) {
     free(child);
 }
 
+// The whole exit code of the last child plat_proc_wait saw end on this thread: the return value caps it at 255, and a
+// crash's NTSTATUS (0xC0000005, 0xC0000135...) is what says why a helper died with nothing in its log (issue #45).
+static __thread unsigned long g_last_exit_code;
+unsigned long plat_proc_last_exit_code(void) { return g_last_exit_code; }
+
 int plat_proc_wait(PlatProc p, bool block) {
     WinProcess *child = (WinProcess *)p;
     DWORD w = WaitForSingleObject(child->process, block ? INFINITE : 0);
     if (w == WAIT_TIMEOUT) return -1;
     DWORD code = 255;
     if (w == WAIT_OBJECT_0) GetExitCodeProcess(child->process, &code);
+    g_last_exit_code = code;
     CloseHandle(child->process);
     if (child->job) CloseHandle(child->job);
     free(child);
@@ -1355,23 +1394,6 @@ void plat_terminate(void) {  // (exit()'s last handler, runtime/nvn/vulkan/devic
     run_end();                 // ours never run - so the run's end is marked here)
     publish_log();
     TerminateProcess(GetCurrentProcess(), 0);
-}
-
-// main.c moved stderr to logs/play.log (Pokémon Z-A): the crash dialog names that file and it becomes lasrecomp.log at
-// the end. The session file (lasrecomp-backup-*.log) keeps only the lines before the move - players attached it from
-// the dialog and sent 231 null bytes (#15, #39)
-void rt_log_moved(const char *path) {
-    char full[MAX_PATH];
-    DWORD n = GetFullPathNameA(path, sizeof full, full, NULL);
-    if (!g_log_path[0] || !n || n >= sizeof full || !lock_logs()) return;
-    snprintf(g_log_path, sizeof g_log_path, "%s", full);
-    ReleaseMutex(g_log_mutex);
-}
-
-// stderr still the console (no redirect: started by a double click) - main.c then logs to a file
-int rt_stderr_is_console(void) {
-    DWORD t = GetFileType(GetStdHandle(STD_ERROR_HANDLE));
-    return t == FILE_TYPE_CHAR || t == FILE_TYPE_UNKNOWN;
 }
 
 static void set_errno_win(DWORD e) {

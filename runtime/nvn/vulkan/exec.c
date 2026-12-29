@@ -29,7 +29,7 @@
 #include "../shader_prep.h"
 #include "../../settings.h"
 
-// LARECOMP_SKIP_WHY=1: skipped draws / dispatches per source line, with the stats
+// CEUS_SKIP_WHY=1: skipped draws / dispatches per source line, with the stats
 static uint32_t skip_why[4096];
 #define stat_skipped_here() (stat_skipped++, skip_why[__LINE__ & 4095]++)
 static uint64_t stat_vtx_cached, stat_vtx_host, stat_xfb_sessions;  // vertex stream bytes bound from the vertex cache / from host memory
@@ -54,7 +54,7 @@ static uint64_t prof_sets_reused, prof_sets_new;  // (VK_PROF) set reuse (alloca
 static bool set_reuse_on(void);
 static uint64_t prof_slot_wait;  // (VK_PROF) sub(): ring slot waits (ns; GPU waits, inside "pre" when begin_pass starts a submission)
 static uint64_t prof_hook_draws, prof_hook_known;  // (VK_PROF) draws through the texture hook pass, with a known texture
-// LARECOMP_VK_PROF=1: render-thread time per category in the fps log (exec = whole command lists, draw = draw(),
+// CEUS_VK_PROF=1: render-thread time per category in the fps log (exec = whole command lists, draw = draw(),
 // sets = descriptor sets incl. cbuf copies, vtx = index scan + vertex copies, submit = vkQueueSubmit2)
 static int prof = -1;
 static uint64_t prof_exec, prof_draw, prof_sets, prof_vtx, prof_submit, prof_pre, prof_key, prof_dyn, prof_tex, prof_up, prof_gpu;
@@ -94,7 +94,7 @@ static void ss_forget(void);
 static uint64_t submit_seq;  // last handed to the recorder (= submitted, with the recorder off)
 static pthread_mutex_t seq_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool in_pass;
-static int passes_in_sub;  // render passes in the submission being recorded (LARECOMP_CHUNK_PASSES, begin_pass)
+static int passes_in_sub;  // render passes in the submission being recorded (CEUS_CHUNK_PASSES, begin_pass)
 
 // CPU / GPU overlap (as renderer.m: the Metal backend, metal-overlap). The game's frame loop submits a frame, presents
 // it, and at once waits on that frame's fence (every SyncWait is on the newest submission), so it builds frame N+1
@@ -109,7 +109,7 @@ static int passes_in_sub;  // render passes in the submission being recorded (LA
 // and the storage buffers it rewrites one frame ahead get copies (snap_storage). The timing counters are read a frame
 // before their GPU time is known: in this mode an end counter reports the latest completed frame's GPU span
 // (cq_resolve keeps it host side and no longer writes the game's memory late - the game may have reused the slot).
-// LARECOMP_GPU_OVERLAP=0: off (the wait on the fence's own submission, as before); =1: on.
+// CEUS_GPU_OVERLAP=0: off (the wait on the fence's own submission, as before); =1: on.
 #define VK_OVERLAP_DEFAULT 1  // on where the write watch can run (overlap_on: off by itself without page write tracking)
 static uint64_t deferred_seq;   // (seq_lock) the fence the game was told is done but whose submission wasn't waited for
 static uint64_t stat_deferred;  // SyncWaits returned without waiting (stats)
@@ -118,14 +118,14 @@ static uint64_t stat_snap_bytes, stat_snap_copies;  // storage copies made (snap
 // the game rewriting its light lists with the same bytes while the GPU reads them. Where the OS gives no tracking
 // (Linux over a userptr or dma-buf heap - AMD, the Steam Deck -, a kernel before 6.7 without PAGEMAP_SCAN, a
 // container without userfaultfd, a Windows window reserved without write watch) the overlap turns itself off: the
-// full fence wait as before. LARECOMP_GPU_OVERLAP=1 forces it on anyway (tests; the hash probe stands in for the
+// full fence wait as before. CEUS_GPU_OVERLAP=1 forces it on anyway (tests; the hash probe stands in for the
 // watch then), =0 turns it off.
 static int pages_cpu_written(uint64_t addr, uint64_t size, uint32_t since, uint32_t *now);  // (the page tables below)
 static const char *heap_tracking_reason(void);  // (why the heap has no page write tracking, for the log)
 static bool overlap_on(void) {
     static int on = -1;
     if (on < 0) {
-        const char *e = getenv("LARECOMP_GPU_OVERLAP"), *w = getenv("LARECOMP_OVERLAP_WATCH");
+        const char *e = getenv("CEUS_GPU_OVERLAP"), *w = getenv("CEUS_OVERLAP_WATCH");
         uint32_t g;
         bool tracked = (!w || atoi(w) != 0) && pages_cpu_written(HEAP_BASE, 4096, 0, &g) >= 0;
         int cs = g_settings.gpu_compat[GPU_OVERLAP];  // (F1 > Compatibility)
@@ -135,7 +135,7 @@ static bool overlap_on(void) {
             // AMD: off by default - new in v0.1.10 with the dynamic vertex input (device.c), and AMD GPUs lose the device
             // there at the first frames in the world, "read invalid 0xbeefdeadc000" (#39, #54)
             on = 0;
-            LOG("[vk] GPU overlap off on this AMD GPU (#39; F1 > Compatibility or LARECOMP_GPU_OVERLAP=1: on)\n");
+            LOG("[vk] GPU overlap off on this AMD GPU (#39; F1 > Compatibility or CEUS_GPU_OVERLAP=1: on)\n");
             return on;
         } else if (VK_OVERLAP_DEFAULT && SDL_GetNumLogicalCPUCores() <= 8) {
             // A CPU with 8 threads or fewer: off by default. Pokémon Legends: Arceus on a Ryzen 3 PRO 4350G (4 cores / 8
@@ -144,15 +144,15 @@ static bool overlap_on(void) {
             // still reads - a race a fast many-core CPU (24 threads: no crash there) rarely loses. The Steam Deck has 8.
             on = 0;
             LOG("[vk] GPU overlap off on this %d-thread CPU (a frame-ahead race lost the device on 8-thread CPUs; F1 > "
-                "Compatibility or LARECOMP_GPU_OVERLAP=1: on)\n", SDL_GetNumLogicalCPUCores());
+                "Compatibility or CEUS_GPU_OVERLAP=1: on)\n", SDL_GetNumLogicalCPUCores());
             return on;
         } else if (VK_OVERLAP_DEFAULT && !tracked) {
             on = 0;
-            LOG("[vk] GPU overlap off: no page write tracking on this system (%s); LARECOMP_GPU_OVERLAP=1 forces it on\n",
-                w && atoi(w) == 0 ? "LARECOMP_OVERLAP_WATCH=0" : heap_tracking_reason());
+            LOG("[vk] GPU overlap off: no page write tracking on this system (%s); CEUS_GPU_OVERLAP=1 forces it on\n",
+                w && atoi(w) == 0 ? "CEUS_OVERLAP_WATCH=0" : heap_tracking_reason());
             return on;
         } else on = VK_OVERLAP_DEFAULT;
-        LOG("[vk] GPU overlap %s (the game's frame fence waited one frame late; LARECOMP_GPU_OVERLAP=%d: %s%s)\n", on ? "on" : "off",
+        LOG("[vk] GPU overlap %s (the game's frame fence waited one frame late; CEUS_GPU_OVERLAP=%d: %s%s)\n", on ? "on" : "off",
             !on, on ? "off" : "on", on && !tracked ? "; forced without page write tracking: the hash probe instead of the write watch" : "");
     }
     return on;
@@ -200,7 +200,7 @@ static void ir_dump(void) {
     }
 }
 
-// (LARECOMP_VK_PROF) waits on the GPU by cause: the caller names it in wait_why just before waiting
+// (CEUS_VK_PROF) waits on the GPU by cause: the caller names it in wait_why just before waiting
 static __thread const char *wait_why;
 static struct { const char *why; uint64_t ns, n; } wait_tab[12];
 static pthread_mutex_t wait_tab_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -264,7 +264,7 @@ uint64_t vk_pending_seq(void) { return submit_seq + 1; }
 // timestamp at its place in the command stream; once that submission is done (the game waits on its fence before
 // reading - on the Switch the GPU writes them too) the GPU time replaces the provisional host value, in the host
 // clock's terms (offset calibrated at each resolve: a timestamp can't be later than the moment its submission is seen
-// done). LARECOMP_VK_COUNTER=cpu: host clock only; =frozen: one value per presented frame (test); =legacy: the host
+// done). CEUS_VK_COUNTER=cpu: host clock only; =frozen: one value per presented frame (test); =legacy: the host
 // clock in ns instead of GPU ticks, as before (test: reproduces the locked 30).
 #define CQ_MAX 64
 typedef struct { VkQueryPool pool; uint32_t n; uint64_t seq; uint64_t *out[CQ_MAX]; } CounterQ;
@@ -285,7 +285,7 @@ static uint64_t stat_counters_gpu;
 static int vk_counter_mode(void) {
     static bool env;
     if (counter_mode < 0) {
-        const char *e = ENV("LARECOMP_VK_COUNTER");
+        const char *e = ENV("CEUS_VK_COUNTER");
         env = e != NULL;
         counter_mode = e && !strcmp(e, "cpu") ? 0 : e && !strcmp(e, "frozen") ? 1 : e && !strcmp(e, "legacy") ? 3 : 2;
         if (counter_mode == 2 && !g_vk.props.limits.timestampComputeAndGraphics) counter_mode = 0;
@@ -304,8 +304,8 @@ static void cq_resolve(int i) {  // (cq_lock held) submission slot i is done: it
         double per = g_vk.props.limits.timestampPeriod;
         int64_t cand = (int64_t)plat_now_ns() - (int64_t)((double)t[q->n - 1] * per);
         if (!cq_calibrated || cand < cq_offset) cq_offset = cand, cq_calibrated = true;
-        static int log = -1;  // LARECOMP_LOG_COUNTER=1: the host (provisional) and GPU times of each counter
-        if (log < 0) log = ENV("LARECOMP_LOG_COUNTER") != NULL;
+        static int log = -1;  // CEUS_LOG_COUNTER=1: the host (provisional) and GPU times of each counter
+        if (log < 0) log = ENV("CEUS_LOG_COUNTER") != NULL;
         for (uint32_t k = 0; k < q->n; k++) {
             uint64_t gpu = ns_to_gpu_ticks((uint64_t)((int64_t)((double)t[k] * per) + cq_offset));
             if (log) LOG("[counter] seq %llu #%u at %llx host %.3f gpu %.3f ms\n", (unsigned long long)q->seq, k,
@@ -337,7 +337,7 @@ static void cq_resolve_done(uint64_t done) {  // every slot whose submission is 
     pthread_mutex_unlock(&cq_lock);
 }
 
-// ---- GPU timer (dynamic resolution, runtime/nvn/output_scale.c; and LARECOMP_VK_PROF's "gpu"): a timestamp at the
+// ---- GPU timer (dynamic resolution, runtime/nvn/output_scale.c; and CEUS_VK_PROF's "gpu"): a timestamp at the
 // start and the end of each submission's main command buffer, read when its ring slot comes round again (so a few
 // submissions late; the controller averages half a second). Submissions overlap a little (the next one's commands
 // may start before the previous one's end): their union is counted, the time the GPU was busy.
@@ -345,7 +345,7 @@ static void cq_resolve_done(uint64_t done) {  // every slot whose submission is 
 // for the image, which can be a vsync's wait, so its start timestamp isn't its work's: it has a 3rd timestamp, written
 // after the barrier that waits for the image (vk_gpu_timer_window_start), and its time is counted from there - in a
 // total of its own (vk_gpu_split_ns): device.c adds it to what dynamic resolution sees unless
-// LARECOMP_DYNRES_COUNT_PRESENT=0. Also per frame: the span from the GPU starting the frame's first game submission
+// CEUS_DYNRES_COUNT_PRESENT=0. Also per frame: the span from the GPU starting the frame's first game submission
 // to the end of its window submission; span - game - window = the GPU idle / doing work no timestamp covers
 // (uploads ahead of a submission's main command buffer, waiting for the window image).
 static uint64_t gpu_total_ns, gpu_last_end;  // ns counted; (ticks) the latest submission end seen
@@ -499,13 +499,14 @@ void vk_full_barrier(VkCommandBuffer cb) {
 static void ring_retire(void);
 void vc_flush(void);
 static void xm_copy_back(VkCommandBuffer cb);
+static void gfx_fill_invalid(void);  // (the heap changed under the graphics device copy)
 
-// ---- LARECOMP_GPUPROF_AT=<frame>: GPU time per pass / dispatch / copy of that frame, logged as "[gpuprof]".
+// ---- CEUS_GPUPROF_AT=<frame>: GPU time per pass / dispatch / copy of that frame, logged as "[gpuprof]".
 // A timestamp (ALL_COMMANDS: after everything before it) at each mark; a row = the work since the previous mark.
 bool g_gpuprof_frame;
 static VkQueryPool gp_qp;
 static int gp_n;
-// (debug) LARECOMP_GPU_WRITES=1: the guest memory each GPU operation may write (a compute dispatch's storage
+// (debug) CEUS_GPU_WRITES=1: the guest memory each GPU operation may write (a compute dispatch's storage
 // buffers, a storing dispatch's copy back, transform feedback buffers, buffer copies, counters), the last GW_N of
 // them, so a block found overwritten (ind_args_bad / ib_overrun: indirect parameters holding other data, #70 #81
 // #82 #86) is logged with the operations that wrote over it in the frames before.
@@ -514,7 +515,7 @@ static struct { uint64_t lo, hi, frame, prog; const char *what; } gw_ring[GW_N];
 static unsigned gw_n;
 static int gw_on = -1;
 static void gw_note(const char *what, uint64_t lo, uint64_t size, uint64_t prog) {
-    if (gw_on < 0) gw_on = ENV("LARECOMP_GPU_WRITES") && atoi(ENV("LARECOMP_GPU_WRITES"));
+    if (gw_on < 0) gw_on = ENV("CEUS_GPU_WRITES") && atoi(ENV("CEUS_GPU_WRITES"));
     if (!gw_on || !lo || !size) return;
     extern uint64_t renderer_exec_frame(void);
     unsigned i = gw_n++ & (GW_N - 1);
@@ -545,7 +546,7 @@ static void gw_explain(uint64_t pa) {
 
 static char gp_label[512][112];
 static uint32_t gp_draws[512];
-// LARECOMP_VK_DEVLOST_TRACE=1: the last 64 GPU operations, dumped on device loss (with LARECOMP_SYNC_SUBMIT=1 the
+// CEUS_VK_DEVLOST_TRACE=1: the last 64 GPU operations, dumped on device loss (with CEUS_SYNC_SUBMIT=1 the
 // dump ends with the command list that faulted).
 #define DL_N 4096  // (a power of two)
 static char dl_ring[DL_N][128];
@@ -554,7 +555,7 @@ static uint32_t dl_snap[DL_N][5];  // (those parameters when the draw was record
 static unsigned dl_n;
 static int dl_on = -1;
 static void dl_note(const char *fmt, ...) {
-    if (dl_on < 0) dl_on = ENV("LARECOMP_VK_DEVLOST_TRACE") ? atoi(ENV("LARECOMP_VK_DEVLOST_TRACE")) : 0;
+    if (dl_on < 0) dl_on = ENV("CEUS_VK_DEVLOST_TRACE") ? atoi(ENV("CEUS_VK_DEVLOST_TRACE")) : 0;
     if (!dl_on) return;
     va_list ap;
     va_start(ap, fmt);
@@ -791,9 +792,9 @@ static int new_chunk(uint64_t size) {
     // two 64 MB chunks took 128 of its 132 MB in use while its budget fell to 81 MB (RTX 3080 Ti), and a GTX 1060 ran
     // out (issue #45). A chunk goes there only while the window's use stays under half its budget; past that, system
     // memory (~1 ms more GPU time a frame on a 3080 Ti at 1x). The first chunks, which most frames use, stay fast.
-    // LARECOMP_VK_RING_BAR=1: no budget check.
+    // CEUS_VK_RING_BAR=1: no budget check.
     bool spill = false;
-    if (!sysmem && !getenv("LARECOMP_VK_RING_BAR")) {
+    if (!sysmem && !getenv("CEUS_VK_RING_BAR")) {
         uint32_t type;
         if (vmaFindMemoryTypeIndexForBufferInfo(g_vk.vma, &bi, &ai, &type) == VK_SUCCESS) {
             const VkPhysicalDeviceMemoryProperties *mp;
@@ -811,7 +812,7 @@ static int new_chunk(uint64_t size) {
             }
         }
     }
-    if (sysmem || spill || getenv("LARECOMP_VK_RING_SYSMEM")) ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;  // (test: a GPU without resizable BAR)
+    if (sysmem || spill || getenv("CEUS_VK_RING_SYSMEM")) ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;  // (test: a GPU without resizable BAR)
     VmaAllocationInfo info;
     VkResult r = vmaCreateBuffer(g_vk.vma, &bi, &ai, &c->buf, &c->mem, &info);
     bool moved = false;
@@ -951,7 +952,7 @@ static VkSpan guest_copy(uint64_t addr, uint64_t size) { return guest_copy_ex(ad
 
 // ================================================================== worker threads (shader / pipeline builds)
 // First-use compiles run off the render thread; draws needing them are skipped until ready (as on Metal).
-// LARECOMP_SYNC_SHADERS=1 builds on first use, blocking (deterministic tests).
+// CEUS_SYNC_SHADERS=1 builds on first use, blocking (deterministic tests).
 // state: what the build sets when done (a draw waiting on it can run it itself: run_queued_now)
 typedef struct Job { void (*fn)(void *); void *arg; _Atomic int *state; struct Job *next; } Job;
 static Job *jobs_head, *jobs_tail;
@@ -959,7 +960,7 @@ static pthread_mutex_t jobs_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t jobs_cond = PTHREAD_COND_INITIALIZER;
 // when each thread's current job started (0: idle) - wait_built says which one a stalled draw is stuck behind
 #define MAX_WORKERS 16
-static _Atomic uint64_t worker_t0[MAX_WORKERS], translator_t0;
+static _Atomic uint64_t worker_t0[MAX_WORKERS + 1], translator_t0;  // (+1: the urgent builds, run_queued_now)
 static _Atomic int nworkers;
 static _Atomic uint64_t builds_done;  // (shaders / pipelines built, all session: renderer_shader_builds)
 // Shader work for runtime/hle/framepace.c (seconds spent building shaders don't count against 60 fps): the builds
@@ -971,8 +972,13 @@ uint64_t renderer_shader_builds(void) {
     return n;
 }
 
+static __thread int t_worker = -1;   // (this thread's worker slot; -1: not a worker. vk_compile_abandon)
+static __thread bool t_prep_job;     // (a shader preparation job: counted in prep_pending)
+static __thread _Atomic int *t_build_state;  // (the Pipe being built: its state)
+static __thread int t_build_slot;
 static void *worker(void *a) {
     int me = (int)(intptr_t)a;
+    t_worker = me;
     for (;;) {
         pthread_mutex_lock(&jobs_lock);
         while (!jobs_head) pthread_cond_wait(&jobs_cond, &jobs_lock);
@@ -990,7 +996,7 @@ static void *worker(void *a) {
 
 static bool sync_shaders(void) {
     static int v = -1;
-    if (v < 0) v = ENV("LARECOMP_SYNC_SHADERS") != NULL;
+    if (v < 0) v = ENV("CEUS_SYNC_SHADERS") != NULL;
     return v;
 }
 
@@ -1058,7 +1064,7 @@ static void run_job(void (*fn)(void *), void *arg, _Atomic int *state) {
 // of them (over a second, a frozen frame). false: not queued (running, or done).
 // The queued job building state, taken out of its queue (take) or moved to its front, for the next free thread: a draw
 // skipped for it (wait_scene) gets it in a build or two, not after every build queued before it.
-static Job *queued_job(_Atomic int *state, bool take) {
+static Job *queued_job(_Atomic int *state, bool take, int *queue) {
     for (int q = 0; q < 2; q++) {
         pthread_mutex_t *lock = q ? &jobs_lock : &tjobs_lock;
         Job **head = q ? &jobs_head : &tjobs_head, **tail = q ? &jobs_tail : &tjobs_tail, *prev = NULL;
@@ -1072,17 +1078,39 @@ static Job *queued_job(_Atomic int *state, bool take) {
                 if (!take) j->next = *head, *head = j;
             }
             pthread_mutex_unlock(lock);
+            if (queue) *queue = q;
             return j;
         }
         pthread_mutex_unlock(lock);
     }
     return NULL;
 }
-static bool run_queued_now(_Atomic int *state) {
-    Job *j = queued_job(state, true);
-    if (!j) return false;
+// A build taken out of the workers' queue runs on a thread of its own, not the render thread: the driver's compiler can
+// crash on a pipeline (#93, #251: AMD R7 360, 22.6.1, amdvlk64.dll+885a8 on a full-screen pass's pipeline), and a build
+// thread is left where it is while the game goes on without that pipeline (vk_compile_crash_recover) - the render
+// thread can't be, so the crash dialog came instead, a run after run with one more pipeline listed each time. The
+// draw waits on the build's state as before (wait_built polls it), so it costs a thread start (~0.1 ms). Translations
+// (the first queue) are ours, not the driver's: still run here.
+static void *urgent_build(void *a) {
+    Job *j = a;
+    t_worker = MAX_WORKERS;  // (vk_compile_abandon: a build thread, not one to start again)
+    atomic_store(&worker_t0[MAX_WORKERS], SDL_GetTicksNS());
     j->fn(j->arg);
+    atomic_store(&worker_t0[MAX_WORKERS], 0);
     free(j);
+    return NULL;
+}
+static bool run_queued_now(_Atomic int *state) {
+    int q = 0;
+    Job *j = queued_job(state, true, &q);
+    if (!j) return false;
+    pthread_t t;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    bool own = q == 1 && pthread_create(&t, &at, urgent_build, j) == 0;
+    pthread_attr_destroy(&at);
+    if (!own) { j->fn(j->arg); free(j); }  // (a translation, or no thread to be had)
     return true;
 }
 
@@ -1108,6 +1136,7 @@ static struct {
     uint32_t channel_mask;
     uint8_t color_state[4], ds[8], ms[0x18], poly[4];
     float poly_offset[3];
+    float alpha_ref;      // nvnCommandBufferSetAlphaRef: the alpha test's reference (color_state[2]: its compare)
     uint8_t depth_clamp;  // nvnCommandBufferSetDepthClamp
     uint32_t attrib[16];
     int nattrib;
@@ -1151,7 +1180,7 @@ void renderer_slow_counters(uint64_t *submits, uint64_t *gpu_wait_ns, uint64_t *
     *imports = (uint64_t)__atomic_load_n(&gc_imported, __ATOMIC_RELAXED);
 }
 
-// LARECOMP_LOG_SKIPS=1: the skipped draws and dispatches of each stats interval by reason, and the top offenders
+// CEUS_LOG_SKIPS=1: the skipped draws and dispatches of each stats interval by reason, and the top offenders
 // (shader code addresses and content hashes, as in "[shader] slow build" / shader_variants.txt, and how long they
 // have been skipped without a break). "building" for tens of seconds is a build that never finishes.
 enum { SK_NO_PROGRAM, SK_NO_STAGES, SK_PROG_BUILDING, SK_PROG_FAILED, SK_PIPE_BUILDING, SK_PIPE_FAILED, SK_CS_BUILDING,
@@ -1165,7 +1194,7 @@ static uint64_t skip_n[SK_N];
 static struct { int why; uint64_t a, b, ha, hb, n, first_ns; } skip_top[SKIP_TOP];
 static int skip_ntop;
 static void skip_note(int why, bool compute) {
-    if (log_skips < 0) log_skips = getenv("LARECOMP_LOG_SKIPS") && atoi(getenv("LARECOMP_LOG_SKIPS")) != 0;
+    if (log_skips < 0) log_skips = getenv("CEUS_LOG_SKIPS") && atoi(getenv("CEUS_LOG_SKIPS")) != 0;
     if (!log_skips) return;
     skip_n[why]++;
     const NvnProgram *p = st.program;
@@ -1271,7 +1300,7 @@ const char *renderer_stats(void) {
     stat_scene_wait_ns = 0;
     stat_feedback_copies = stat_upload_bytes = stat_snap_bytes = stat_snap_copies = 0;
     stat_vtx_cached = stat_vtx_host = stat_xfb_sessions = 0;
-    if (ENV("LARECOMP_SKIP_WHY")) {
+    if (ENV("CEUS_SKIP_WHY")) {
         LOG("[vk] skipped by line:");
         for (int i = 0; i < 4096; i++) if (skip_why[i]) LOG(" %d:%u", i, skip_why[i]);
         LOG("\n");
@@ -1412,22 +1441,34 @@ static void st_defaults(void) {
 }
 
 static VkPipeline pipe_resolve(void *obj, bool wait);
+// graphics gmem reads through a device-local copy (gfast_gfx_want / gfast_gfx_emit): on for a discrete GPU, CEUS_VK_GMEM_FAST_GFX=0 off
+static bool maxwell_gmem_fast_gfx_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("CEUS_VK_GMEM_FAST_GFX");
+        on = (e ? atoi(e) != 0 : 1) && g_vk.props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+        LOG("[vk] gmem: graphics loads through a device-local copy: %s\n", on ? "on" : "off");
+    }
+    return on != 0;
+}
+
 void vk_exec_init(void) {
     maxwell_disk_cache = true;  // (translate.c: the game's translations kept in cache/maxwell)
     // The straight-line shader form (translate.c glsl_flatten, v0.1.10) off on AMD GPUs: an RX 7600 and an RX 9070 XT
     // (AMD 26.10.1) both lost the device on v0.1.10 at the first frames in the world, "read invalid 0xbeefdeadc000"
     // (#54, #39), where v0.1.9 played; and RADV crashed in the driver with it on the whole-window import (#51).
-    // LARECOMP_SHADER_FLAT=1: on, =0: off everywhere
+    // CEUS_SHADER_FLAT=1: on, =0: off everywhere
     // (F1 > Compatibility: On / Off over the per-GPU default)
     int fcs = g_settings.gpu_compat[GPU_STRAIGHT];
     maxwell_flat_default = fcs != GPU_AUTO ? fcs == GPU_ON : g_vk.props.vendorID != 0x1002;
-    if (!getenv("LARECOMP_SHADER_FLAT") && !maxwell_flat_default)
-        LOG("[vk] straight-line shader form off (%s; LARECOMP_SHADER_FLAT=1: on)\n",
+    if (!getenv("CEUS_SHADER_FLAT") && !maxwell_flat_default)
+        LOG("[vk] straight-line shader form off (%s; CEUS_SHADER_FLAT=1: on)\n",
             fcs == GPU_OFF ? "F1 > Compatibility" : "this AMD GPU, F1 > Compatibility to turn it on");
-    prof = getenv("LARECOMP_VK_PROF") != NULL;
+    maxwell_gmem_fast_gfx = maxwell_gmem_fast_gfx_on();
+    prof = getenv("CEUS_VK_PROF") != NULL;
     if (prof) prof_up_ns = 0;
-    // the GPU timer (LARECOMP_VK_GPU_TIMER=0: off - dynamic resolution then goes by the frame times)
-    const char *gt = getenv("LARECOMP_VK_GPU_TIMER");
+    // the GPU timer (CEUS_VK_GPU_TIMER=0: off - dynamic resolution then goes by the frame times)
+    const char *gt = getenv("CEUS_VK_GPU_TIMER");
     if (g_vk.ts_bits && g_vk.props.limits.timestampComputeAndGraphics && g_vk.props.limits.timestampPeriod > 0 && !(gt && !atoi(gt))) {
         VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = SUBS * 3};
         if (vkCreateQueryPool(g_vk.dev, &qi, NULL, &prof_qp) != VK_SUCCESS) prof_qp = VK_NULL_HANDLE;
@@ -1495,7 +1536,7 @@ typedef struct {
 // Descriptor sets are always bound (sharing identical sets within a submission was tried: a third matched, but
 // comparing them cost more than allocating and writing them on NVIDIA; with dynamic uniform buffers most sets repeat
 // their program's previous one, which stage_set keeps: "set reuse").
-// LARECOMP_VK_STATE_FILTER=0: every draw sets everything, as before.
+// CEUS_VK_STATE_FILTER=0: every draw sets everything, as before.
 enum { SS_PIPE = 1 << 0, SS_DT = 1 << 1, SS_DW = 1 << 2, SS_DOP = 1 << 3, SS_STEN = 1 << 4, SS_SFACE0 = 1 << 5, SS_SFACE1 = 1 << 6,
        SS_BC = 1 << 7, SS_CULL = 1 << 8, SS_FF = 1 << 9, SS_TOPO = 1 << 10, SS_PRE = 1 << 11, SS_DBE = 1 << 12, SS_DB = 1 << 13,
        SS_VP = 1 << 14, SS_SC = 1 << 15, SS_IB = 1 << 16, SS_VI = 1 << 17 };
@@ -1519,7 +1560,7 @@ static struct {
 static int ss_on = -1;
 static void ss_forget(void) { ss.known = 0; ss.vb_known = 0; }
 static bool ss_enabled(void) {
-    if (ss_on < 0) { const char *e = ENV("LARECOMP_VK_STATE_FILTER"); ss_on = !e || atoi(e) != 0; }
+    if (ss_on < 0) { const char *e = ENV("CEUS_VK_STATE_FILTER"); ss_on = !e || atoi(e) != 0; }
     return ss_on;
 }
 // true: the state must be recorded (and is remembered as known)
@@ -1532,16 +1573,21 @@ static inline bool ss_need(uint32_t bit, bool same) {
 static void vk_end_pass_at(int line);
 void vk_end_pass(void) { vk_end_pass_at(0); }
 #define vk_end_pass() vk_end_pass_at(__LINE__)
+static bool gfx_back_pending;  // (gfast: a storing draw wrote the device-local copy; the copy back is due)
+static void gfast_finish_gfx(VkCommandBuffer cb);
 static void vk_end_pass_at(int line) {
     if (!in_pass) return;
     if (prof && line < 4096) prof_end_line[line]++;
     rec_CmdEndRendering(vk_cmd());
     in_pass = false;
+    // (gfast) a copy may not be recorded inside a render pass (VUID-vkCmdCopyBuffer-renderpass): the one a storing
+    // draw owes goes here, where the pass has just ended. gfast_finish_gfx is a no-op unless such a draw ran.
+    if (gfx_back_pending) gfast_finish_gfx(vk_cmd());
     if (g_debug_frame && st.rt.ncolor && st.rt.color[0] && st.rt.color[0]->backend) {
         char path[256];
         static uint64_t debug_pass_frame = ~0ull;
         static int multi = -1;
-        if (multi < 0) multi = ENV("LARECOMP_DEBUG_FRAMES") != NULL;
+        if (multi < 0) multi = ENV("CEUS_DEBUG_FRAMES") != NULL;
         if (multi && renderer_present_count() != debug_pass_frame) { debug_pass_frame = renderer_present_count(); debug_pass_no = 0; }
         if (multi) snprintf(path, sizeof path, "build/pass_%llu_%03d.png", (unsigned long long)debug_pass_frame, debug_pass_no++);
         else snprintf(path, sizeof path, "build/pass_%03d.png", debug_pass_no++);
@@ -1594,12 +1640,12 @@ static void begin_pass(void) {
     vk_end_pass();
     gtao_apply_pending();  // (the lighting pass just ended: its image times the ambient occlusion)
     water_apply_pending();  // (the water drawn: its reflections)
-    if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each pass its own submission)
+    if (dl_on == 2) renderer_flush();  // (CEUS_VK_DEVLOST_TRACE=2: each pass its own submission)
     else {
         // Submit the frame in chunks (as Metal, renderer.m begin_pass): the game puts a whole frame in one command
         // list and waits for its fence early in the next frame, so with one submission per list the GPU sat idle
         // while the list was translated, and the game's wait covered translation + GPU time - with the render thread
-        // the translation left the game thread but came back as that wait. LARECOMP_CHUNK_PASSES=<n>: a submission
+        // the translation left the game thread but came back as that wait. CEUS_CHUNK_PASSES=<n>: a submission
         // every n render passes (0 = one per list). Default 8 with the render thread (RTX 3080 Ti + i9, Field_11C:
         // gpu wait 0.6 -> 0.25 ms, game thread busy 3.4-3.5 ms vs 4.9 without the render thread); without it,
         // off (chunks cost that thread 0.1-0.3 ms there). Also off by default while the whole heap is one userptr
@@ -1610,7 +1656,7 @@ static void begin_pass(void) {
         static bool chunk_env;
         if (chunk < 0) {
             extern bool rq_on(void);
-            const char *e = getenv("LARECOMP_CHUNK_PASSES");
+            const char *e = getenv("CEUS_CHUNK_PASSES");
             chunk_env = e != NULL;
             // High draw/pass-count optimization for multi-core CPUs (Xeon / Ryzen): 32 passes per submission
             // dramatically cuts dxgkrnl/driver submission overhead while keeping the GPU pipeline saturated.
@@ -1714,12 +1760,12 @@ static void begin_pass(void) {
         static bool logged_none;
         if (!logged_none) logged_none = true, LOG("[vk] pass with no attachments (%d color slots bound)\n", st.rt.ncolor);
     }
-    // A pass with depth / stencil but no color attachment gets a throwaway one on Intel (LARECOMP_VK_PLACEHOLDER_COLOR=0 /
+    // A pass with depth / stencil but no color attachment gets a throwaway one on Intel (CEUS_VK_PLACEHOLDER_COLOR=0 /
     // 1 overrides): the UHD 630's Windows driver (Vulkan 1.3.215) crashes in the vkCmdBeginRendering after such a pass,
     // reading near a null pointer (issues #8, #46). Pipelines and clears follow pass_ncolor / pass_color as usual.
     static int placeholder = -1;
     if (placeholder < 0) {
-        const char *e = getenv("LARECOMP_VK_PLACEHOLDER_COLOR");
+        const char *e = getenv("CEUS_VK_PLACEHOLDER_COLOR");
         placeholder = e ? atoi(e) != 0 : g_vk.props.vendorID == 0x8086;
     }
     bool placed = false;
@@ -1754,11 +1800,11 @@ static void begin_pass(void) {
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {minw, minh}}, .layerCount = pass_layers,
                           .colorAttachmentCount = pass_ncolor, .pColorAttachments = pass_ncolor ? ca : NULL,
                           .pDepthAttachment = has_d ? &da : NULL, .pStencilAttachment = has_s ? &sa : NULL};
-    // LARECOMP_VK_LOG_PASSES=<n> (default 300 with =1): each of the first n passes before it begins - an Intel crash
+    // CEUS_VK_LOG_PASSES=<n> (default 300 with =1): each of the first n passes before it begins - an Intel crash
     // inside vkCmdBeginRendering (issues #8, #46) ends the log on the pass the driver choked on
     static long log_passes = -1;
     if (log_passes < 0) {
-        log_passes = getenv("LARECOMP_VK_LOG_PASSES") ? atol(getenv("LARECOMP_VK_LOG_PASSES")) : 0;
+        log_passes = getenv("CEUS_VK_LOG_PASSES") ? atol(getenv("CEUS_VK_LOG_PASSES")) : 0;
         if (log_passes == 1) log_passes = 300;
     }
     if (log_passes > 0) {
@@ -2043,11 +2089,13 @@ typedef struct {
     VkPipelineLayout layout;
     bool vs_uses_vid;
     _Atomic int state;  // 0 building, 1 ready, 2 failed
-    uint64_t prep_vh, prep_fh;  // (prepared programs: their code hashes, for LARECOMP_PREP_CHECK)
+    uint64_t prep_vh, prep_fh;  // (prepared programs: their code hashes, for CEUS_PREP_CHECK)
+    uint64_t hash[2];           // the stages' code hashes (a compiler crash names them: device.c vk_compile_crash_note)
     ShaderFp fp[2];             // (stale-program detector, shader_prep.h; compute: [0]; touched by the replay only)
     struct PipeMemo *pmemo;     // (render thread) draw_'s pipeline key memo for this program
     bool reuse;                 // set reuse (stage_set): some uniform buffers are dynamic, sets are kept while their contents repeat
     struct SetCache *scache[2]; // (render thread) stage_set's last set per set index
+    struct PrepPipe *prep_wait; // (shader preparation, under prep_lock) its records' pipelines, queued once it is built
 } Prog;
 
 // ---- descriptor set reuse (graphics programs; port of vk-draw-cpu-2 d50bbce)
@@ -2058,11 +2106,11 @@ typedef struct {
 // set of each program and set index and binds it again while what it would write is identical. A kept set belongs to
 // the pending submission (its pools are reset with the slot) and to the current view generation; buffers bound in
 // sets are destroyed deferred (after the submissions using them), or at a reboot (ds_gen).
-// LARECOMP_VK_NO_SET_REUSE=1: no dynamic buffers, a new set per draw, as before.
+// CEUS_VK_NO_SET_REUSE=1: no dynamic buffers, a new set per draw, as before.
 static int set_reuse = -1;
 static uint32_t ds_gen;  // bumped when a buffer bound in sets may be destroyed at once (reboot)
 static bool set_reuse_on(void) {
-    if (set_reuse < 0) set_reuse = getenv("LARECOMP_VK_NO_SET_REUSE") == NULL;
+    if (set_reuse < 0) set_reuse = getenv("CEUS_VK_NO_SET_REUSE") == NULL;
     return set_reuse;
 }
 static bool is_ubo(VkDescriptorType t) { return t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC; }
@@ -2106,7 +2154,7 @@ static VkPipelineLayout make_layout(Prog *p, int nsets, VkShaderStageFlags s0, V
 }
 
 static void save_glsl(const char *src, uint64_t addr, const char *suffix) {
-    if (!ENV("LARECOMP_SAVE_MSL")) return;
+    if (!ENV("CEUS_SAVE_MSL")) return;
     mkdir("build/glsl", 0755);
     char path[256];
     snprintf(path, sizeof path, "build/glsl/%llx_%s.glsl", (unsigned long long)addr, suffix);
@@ -2190,7 +2238,7 @@ static void gwin_pick(void) {
     pthread_mutex_lock(&lock);
     if (!atomic_load(&gwin_done)) {
         uint64_t a = 0, sz = kernel_phys_largest(&a);
-        const char *force = ENV("LARECOMP_GWIN");  // (debug) <base hex>:<size hex>
+        const char *force = ENV("CEUS_GWIN");  // (debug) <base hex>:<size hex>
         if (force) {
             unsigned long long fb = 0, fs = 0;
             sscanf(force, "%llx:%llx", &fb, &fs);
@@ -2218,20 +2266,24 @@ static inline const GWin *gwin(void) {
 static uint64_t gwin_want(void) { return gwin()->phys ? gwin_.max : kernel_heap_size(); }
 
 static void gmem_window_get(uint64_t *lo, uint64_t *len);  // (the guest-heap import window, below)
-// Translates both stages (false: failed, logged). Holds the translator for the whole program.
-static bool translate_program_now(Prog *p) {
+// The translator's window for this thread's next translations (translate.c: per thread, upstream 9dabc93)
+static void translate_globals_set(void) {
     uint64_t wl, wn;
     gmem_window_get(&wl, &wn);
-    pthread_mutex_lock(&translate_lock);  // (the globals too: the render thread translates as well - run_queued_now)
     maxwell_gmem_base = gwin_base + wl, maxwell_gmem_size = wn;
     maxwell_gmem_chunk_shift = gmem_chunk_shift();
+    maxwell_gmem_fast_gfx = maxwell_gmem_fast_gfx_on();
+}
+// Translates both stages (false: failed, logged)
+static bool translate_program_now(Prog *p) {
+    translate_globals_set();
     p->vi = maxwell_translate((const uint8_t *)(uintptr_t)p->code[0], p->cmax[0], STAGE_VERTEX, &p->vkey);
     if (p->vi->msl) {
         p->fkey.vs_out_mask = p->vi->out_mask;
         p->fi = p->code[1] ? maxwell_translate((const uint8_t *)(uintptr_t)p->code[1], p->cmax[1], STAGE_FRAGMENT, &p->fkey)
                            : maxwell_empty_fragment();
     }
-    if (ENV("LARECOMP_DUMP_GLSL")) {  // (debug) build/glsl/<code address>.{vert,frag}[.asm]: source and disassembly
+    if (ENV("CEUS_DUMP_GLSL")) {  // (debug) build/glsl/<code address>.{vert,frag}[.asm]: source and disassembly
         mkdir("build/glsl", 0755);
         for (int sg = 0; sg < 2; sg++) {
             ShaderInfo *si = sg ? p->fi : p->vi;
@@ -2247,7 +2299,6 @@ static bool translate_program_now(Prog *p) {
             }
         }
     }
-    pthread_mutex_unlock(&translate_lock);
     if (!p->vi->msl) {
         LOG("[shader] VS translate failed: %s (code %llx)\n", p->vi->error, (unsigned long long)p->code[0]);
         atomic_store(&p->state, 2);
@@ -2264,7 +2315,10 @@ static bool translate_program_now(Prog *p) {
 
 static void translate_program(void *arg) {
     Prog *p = arg;
-    if (!translate_program_now(p)) return;
+    pthread_mutex_lock(&translate_lock);  // (the render thread translates as well - run_queued_now)
+    bool ok = translate_program_now(p);
+    pthread_mutex_unlock(&translate_lock);
+    if (!ok) return;
     save_glsl(p->vi->msl, p->code[0], "vs");
     save_glsl(p->fi->msl, p->code[1], "fs");
     run_job(compile_program, p, &p->state);
@@ -2272,7 +2326,7 @@ static void translate_program(void *arg) {
 
 // The code at a shader's address, in brief: its length (to the end of its constants) and four of its words. Programs
 // are looked up by code address, and nothing checked that the code there was still the one they were built from - a
-// game can load other shaders where old ones were (upstream LAS Recomp's stale-program detector, c93564d, logs it).
+// game can load other shaders where old ones were (upstream Ceus's stale-program detector, c93564d, logs it).
 // The fingerprint is part of the lookup: other code, its own program (the same code again finds its translation in
 // cache/maxwell); "[shader] code changed" says when it happens.
 static uint64_t code_fp(const NvnShaderStage *s) {
@@ -2343,7 +2397,9 @@ static uint64_t prog_content_key(uint64_t vh, uint64_t fh, const ShaderKey *vkey
     b = (const uint8_t *)vkey;
     for (size_t i = 0; i < sizeof *vkey; i++) { h ^= b[i]; h *= 0x100000001B3ull; }
     for (int i = 0; i < 8; i++) { h ^= fkey->rt_kind[i]; h *= 0x100000001B3ull; }
-    return h;
+    for (int k = 0; k < 4; k++) { h ^= (fkey->stencil_slots >> (k * 8)) & 0xFF; h *= 0x100000001B3ull; }
+    for (int k = 0; k < 4; k++) { h ^= (fkey->sint_slots >> (k * 8)) & 0xFF; h *= 0x100000001B3ull; }
+    return h ? h : 1;
 }
 
 // The caches of programs and pipelines by key (get_program_, draw_): open addressing, doubled at half full. They were
@@ -2352,9 +2408,9 @@ static uint64_t prog_content_key(uint64_t vh, uint64_t fh, const ShaderKey *vkey
 typedef struct { uint64_t key; void *val; } KvEnt;
 typedef struct { KvEnt *t; uint32_t cap, n; } KvTab;
 static KvEnt *kv_find(KvTab *k, uint64_t key) {  // key's entry, or the empty one it would take (key != 0)
-    if (!k->cap) {  // (LARECOMP_VK_KV_START=<power of 2> (test): a small start, the growth exercised in any run)
+    if (!k->cap) {  // (CEUS_VK_KV_START=<power of 2> (test): a small start, the growth exercised in any run)
         static uint32_t start;
-        if (!start) start = ENV("LARECOMP_VK_KV_START") ? (uint32_t)atoi(ENV("LARECOMP_VK_KV_START")) : 4096;
+        if (!start) start = ENV("CEUS_VK_KV_START") ? (uint32_t)atoi(ENV("CEUS_VK_KV_START")) : 4096;
         if (start < 16 || (start & (start - 1))) start = 4096;  // (the probe masks with cap - 1)
         k->cap = start, k->t = calloc(k->cap, sizeof *k->t);
     }
@@ -2377,7 +2433,9 @@ static void kv_set(KvTab *k, KvEnt *e, uint64_t key, void *val) {  // e: kv_find
     e->key = key, e->val = val;
 }
 static void kv_clear(KvTab *k) { if (k->t) memset(k->t, 0, k->cap * sizeof *k->t); k->n = 0; }
-static KvTab prog_kv;
+// The guest may reload identical shaders at new addresses. Reuse finished
+// programs by content, including their pipeline keys, across those moves.
+static KvTab prog_kv, live_content;
 
 static void prog_fp_check(Prog *p, NvnProgram *np) {  // (the lookups below are by code address: shader_prep.h)
     shader_fp_check(&p->fp[0], &np->stages[0], "vs");
@@ -2388,30 +2446,30 @@ static void prog_fp_check(Prog *p, NvnProgram *np) {  // (the lookups below are 
 // program lookup with the previous lookup's, and those of the pipeline lookup with the last ones of that program
 // (plain compares of everything the keys are made from), and reuses the answer instead of hashing the program key
 // byte by byte and filling + hashing the ~700-byte PipeKey. The answers are the objects the tables give. key_gen:
-// bumped by vk_exec_reset (tables cleared). LARECOMP_VK_NO_KEY_MEMO=1: off.
+// bumped by vk_exec_reset (tables cleared). CEUS_VK_NO_KEY_MEMO=1: off.
 static int key_memo = -1;
 static uint32_t key_gen = 1;
 static bool key_memo_on(void) {
-    if (key_memo < 0) key_memo = getenv("LARECOMP_VK_NO_KEY_MEMO") == NULL;
+    if (key_memo < 0) key_memo = getenv("CEUS_VK_NO_KEY_MEMO") == NULL;
     return key_memo;
 }
 
 static Prog *get_program_(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey);
 static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
-    static struct { uint64_t code[2], fp[2]; ShaderKey vkey; uint8_t rt[8]; uint32_t gen; Prog *prog; } m;
+    static struct { uint64_t code[2], fp[2]; ShaderKey vkey, fkey; uint32_t gen; Prog *prog; } m;
     bool on = key_memo_on();
     // (the code fingerprints too: other code at the same address is another program - code_fp)
     uint64_t fp0 = code_fp(&np->stages[0]), fp1 = code_fp(&np->stages[1]);
     if (on && m.prog && m.gen == key_gen && (np->stage_mask & 3) == 3 && m.code[0] == np->stages[0].code_addr &&
         m.code[1] == np->stages[1].code_addr && m.fp[0] == fp0 && m.fp[1] == fp1 && !memcmp(&m.vkey, vkey, sizeof *vkey) &&
-        !memcmp(m.rt, fkey->rt_kind, 8)) {
+        !memcmp(&m.fkey, fkey, sizeof *fkey)) {
         prof_prog_memo++;
         return m.prog;
     }
     Prog *p = get_program_(np, vkey, fkey);
     if (on && p) {
         m.code[0] = np->stages[0].code_addr; m.code[1] = np->stages[1].code_addr; m.fp[0] = fp0; m.fp[1] = fp1;
-        m.vkey = *vkey; memcpy(m.rt, fkey->rt_kind, 8); m.gen = key_gen; m.prog = p;
+        m.vkey = *vkey; m.fkey = *fkey; m.gen = key_gen; m.prog = p;
     }
     return p;
 }
@@ -2436,18 +2494,22 @@ static Prog *get_program_(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
         prog_fp_check(slot->val, np);
         return slot->val;
     }
-    {   // prepared before the game (the same code and keys)
-        uint64_t vh = shader_stage_hash(&np->stages[0]), fh = shader_stage_hash(&np->stages[1]);
-        uint64_t ck = prog_content_key(vh, fh, vkey, fkey);
-        Prog *pp = vh && fh && prep_progs_n ? PREP_GET(prep_progs, ck) : NULL;
-        if (pp) {
-            kv_set(&prog_kv, slot, h, pp);
-            prog_fp_check(pp, np);
-            return pp;
-        }
-        shader_first_visit("program", vh, fh, ck);
+    uint64_t vh = shader_stage_hash(&np->stages[0]), fh = shader_stage_hash(&np->stages[1]);
+    uint64_t ck = prog_content_key(vh, fh, vkey, fkey);
+    KvEnt *live = vh && fh ? kv_find(&live_content, ck) : NULL;
+    Prog *pp = live ? live->val : NULL;
+    if (!pp && live && prep_progs_n) pp = PREP_GET(prep_progs, ck);
+    // A live translation may still be reading its original guest address.
+    // Never bind a relocated copy to an unfinished or failed translation.
+    if (pp && atomic_load(&pp->state) == 1) {
+        kv_set(&prog_kv, slot, h, pp);
+        prog_fp_check(pp, np);
+        return pp;
     }
+    shader_first_visit("program", vh, fh, ck);
     Prog *p = calloc(1, sizeof *p);
+    p->hash[0] = vh, p->hash[1] = fh;
+    if (live) kv_set(&live_content, live, ck, p);
     prog_fp_check(p, np);  // (takes the fingerprint)
     kv_set(&prog_kv, slot, h, p);
     note_code(&np->stages[0], fp[0], "vs");
@@ -2656,6 +2718,7 @@ typedef struct {
     uint8_t blend[8][8];
     uint8_t blend_on, a2c, topo_class, poly_fill, depth_clamp;
     uint8_t restart;  // (no extended dynamic state 2 only: primitive restart, a strip topology)
+    uint8_t alpha_func;  // the alpha test's compare (NVN 1..7, NEVER..GEQUAL; 0: none / ALWAYS): pipe_ci_fill
     uint32_t write_mask[8];
     FixedState fx;    // (no extended dynamic state only: what draw_ sets as dynamic state otherwise)
 } PipeKey;
@@ -2680,6 +2743,7 @@ struct PipeMemo {
     VkFormat color[8], depth, stencil;
     uint32_t attrib[16], stream[16][2], rt_fmt[8];
     uint8_t blend[8][8], blend_on, a2c, cls, poly_fill, depth_clamp, restart;  // (the last two: draw_'s own key parts)
+    uint8_t alpha_func;  // (the alpha test's compare: a program drawn with and without it gets two pipelines)
     Pipe *pp;
     VtxLayout vl;  // the layout pipe_key_fill made from these inputs (dynamic vertex input leaves it out of pp's key)
 };
@@ -2714,6 +2778,7 @@ typedef struct {
     uint8_t blend_on;               // color state blend enables
     const uint8_t (*blend)[8];
     uint8_t a2c, topo_class, poly_fill;
+    uint8_t alpha_func;             // color state alpha test (NVN: 8 ALWAYS, the default)
 } PipeIn;
 
 // vl (optional): the vertex layout, also when the key leaves it out (dynamic vertex input)
@@ -2774,12 +2839,24 @@ static void pipe_key_fill(PipeKey *k, Prog *pr, const PipeIn *in, const VkFormat
     k->a2c = in->a2c;
     k->topo_class = in->topo_class;
     k->poly_fill = in->poly_fill;
+    // the alpha test (nvnColorStateSetAlphaTest): Vulkan has none, the fragment shader discards instead (translate.c,
+    // ALPHA_FUNC), against the reference rscale[65].y holds. Only where it can apply - colour target 0 a float format the
+    // shader writes the alpha of - and only in the pipelines that test (ALWAYS stays 0: the same pipeline as before, the
+    // discard specialised away, early depth kept). Pokémon Legends: Arceus' area and Strong / Agile Style titles reveal
+    // their text with it (GREATER, the reference falling over half a second): without it the whole layer showed as an
+    // opaque box (issue #26).
+    if (in->alpha_func >= 1 && in->alpha_func <= 7 && k->ncolor && in->rt_fmt[0] && !rt_kind(in->rt_fmt[0]) &&
+        (pr->fi->out_mask & 0x8))
+        k->alpha_func = in->alpha_func;
 }
 
 // A pipeline's create info from its key (the structures point into each other and into the key: filled in place)
 typedef struct {
     VkPipelineShaderStageCreateInfo stages[2];
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo req32_fs;
+    VkSpecializationMapEntry spec_me;  // (the fragment shader's ALPHA_FUNC: the alpha test, when the key has one)
+    VkSpecializationInfo spec;
+    uint32_t spec_alpha;
     VkVertexInputAttributeDescription va[32];
     VkVertexInputBindingDescription vb[17];
     VkVertexInputBindingDivisorDescriptionEXT vd[17];
@@ -2801,7 +2878,7 @@ typedef struct {
 static bool fs_subgroup32(void) {
     static int ok = -1;
     if (ok < 0) {
-        const char *e = ENV("LARECOMP_VK_FS_SUBGROUP");
+        const char *e = ENV("CEUS_VK_FS_SUBGROUP");
         ok = 0;
         if (g_vkc.api >= VK_API_VERSION_1_3 && !(e && !strcmp(e, "0"))) {
             VkPhysicalDeviceSubgroupSizeControlProperties sgp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES};
@@ -2826,6 +2903,12 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
             .requiredSubgroupSize = 32
         };
         c->stages[1].pNext = &c->req32_fs;
+    }
+    if (k->alpha_func) {  // (constant_id 31: translate.c's ALPHA_FUNC)
+        c->spec_alpha = k->alpha_func;
+        c->spec_me = (VkSpecializationMapEntry){31, 0, 4};
+        c->spec = (VkSpecializationInfo){1, &c->spec_me, 4, &c->spec_alpha};
+        c->stages[1].pSpecializationInfo = &c->spec;
     }
     uint32_t na = 0, nb = 0, nd = 0;
     for (int i = 0; i < 32; i++)
@@ -2900,13 +2983,35 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
 static void build_pipeline(void *arg) {
     Pipe *pp = arg;
     PipeKey *k = &pp->k;
+    extern bool vk_shader_bad(uint64_t vs, uint64_t fs);  // (device.c: this driver's compiler crashes on these: never asked again)
+    if (vk_shader_bad(k->prog->hash[0], k->prog->hash[1])) {
+        atomic_fetch_add(&builds_done, 1);
+        atomic_store(&pp->state, 2);
+        return;
+    }
     PipeCI c;
     pipe_ci_fill(&c, k);
     uint64_t t0 = SDL_GetTicksNS();
     int bs = build_begin("pipeline vs/fs", k->prog->code[0] ? k->prog->code[0] : k->prog->prep_vh,
                          k->prog->code[1] ? k->prog->code[1] : k->prog->prep_fh);
     SLOW_FEEDBACK(c.pi);
+    extern bool g_vk_no_opt;  // (device.c vk_bad_code_note: this driver's optimizer gave the GPU invalid instructions)
+    extern __thread uint64_t t_build_vs, t_build_fs;
+    if (g_vk_no_opt) c.pi.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+    t_build_vs = k->prog->hash[0], t_build_fs = k->prog->hash[1];
+    t_build_state = &pp->state, t_build_slot = bs;
+    {   // (test) CEUS_TEST_COMPILE_CRASH=<n>: the n-th pipeline fails as a compiler crash would
+        static _Atomic long left = -1;
+        long e = -1;
+        if (atomic_compare_exchange_strong(&left, &e, ENV("CEUS_TEST_COMPILE_CRASH") ? atol(ENV("CEUS_TEST_COMPILE_CRASH")) : 0)) {}
+        if (atomic_load(&left) > 0 && atomic_fetch_sub(&left, 1) == 1) *(volatile int *)(uintptr_t)8 = 1;
+        static _Atomic int urgent_once;  // CEUS_TEST_COMPILE_CRASH_URGENT=1: the first build a draw waits on (#251)
+        if (t_worker == MAX_WORKERS && ENV("CEUS_TEST_COMPILE_CRASH_URGENT") && !atomic_exchange(&urgent_once, 1))
+            *(volatile int *)(uintptr_t)8 = 1;
+    }
     VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &c.pi, NULL, &pp->pipe);
+    t_build_vs = t_build_fs = 0;
+    t_build_state = NULL;
     SLOW_FEEDBACK_HIT();
     build_end(bs);
     if (r != VK_SUCCESS) {
@@ -2917,6 +3022,21 @@ static void build_pipeline(void *arg) {
     atomic_fetch_add(&builds_done, 1);
     atomic_store(&pp->state, r == VK_SUCCESS ? 1 : 2);
     slow_build(t0, "pipeline vs/fs", k->prog->code[0], k->prog->code[1]);
+}
+
+// The driver's compiler crashed under this thread's build_pipeline (device.c vk_compile_crash_recover): what the rest of the job
+// and the worker's loop would have done, and another worker in its place. The caller then never returns to the driver.
+bool vk_compile_abandon(void) {
+    if (t_worker < 0 || !t_build_state) return false;
+    build_end(t_build_slot);
+    atomic_fetch_add(&builds_done, 1);
+    atomic_store(t_build_state, 2);
+    if (t_prep_job) prep_pending--;
+    atomic_store(&worker_t0[t_worker], 0);
+    pthread_t t;
+    if (t_worker < MAX_WORKERS) pthread_create(&t, NULL, worker, (void *)(intptr_t)t_worker);  // (an urgent build's: none)
+    t_worker = -1;
+    return true;
 }
 
 // Dynamic vertex input (g_vk.vids): the draw's layout, as build_pipeline would bake it in
@@ -3020,10 +3140,10 @@ static void debug_save_depth(TexBackend *b, const char *path) {
     LOG("[vk] saved %s (%ux%u depth %.6f..%.6f)\n", path, b->width, b->height, lo, hi);
 }
 
-// (debug) LARECOMP_COPY_TRACE=<frame>: draws' attachments / sampled textures, copies and snapshots of that frame ("[ct]")
+// (debug) CEUS_COPY_TRACE=<frame>: draws' attachments / sampled textures, copies and snapshots of that frame ("[ct]")
 static bool ct_on(void) {
     static const char *e = (const char *)1;
-    if (e == (const char *)1) e = ENV("LARECOMP_COPY_TRACE");
+    if (e == (const char *)1) e = ENV("CEUS_COPY_TRACE");
     if (!e) return false;
     static uint64_t memo_f = ~0ull;
     static bool memo;
@@ -3066,7 +3186,7 @@ static void ct_draw(Prog *pr, const char *what) {
 //   - anything else (a draw writing depth / stencil, a partial clear, a copy or upload into either, the
 //     destination bound as an attachment, a texture freed or reallocated): the real copy is made first.
 // Only same-size, same-format, single-level, single-sample depth/stencil images, whole-image copies.
-// LARECOMP_VK_COPY_OPT=0: always copy (the old behaviour).
+// CEUS_VK_COPY_OPT=0: always copy (the old behaviour).
 typedef struct { NvnTexture *src, *dst; VkImage simg, dimg; } CopyAlias;
 extern uint32_t vk_view_gen;
 static CopyAlias aliases[8];
@@ -3075,7 +3195,7 @@ static uint64_t stat_alias_made, stat_alias_renamed, stat_alias_partial, stat_al
 
 static int copy_opt(void) {
     static int on = -1;
-    if (on < 0) { const char *e = ENV("LARECOMP_VK_COPY_OPT"); on = e && *e ? atoi(e) : 1; }
+    if (on < 0) { const char *e = ENV("CEUS_VK_COPY_OPT"); on = e && *e ? atoi(e) : 1; }
     return on;
 }
 
@@ -3113,7 +3233,7 @@ static void alias_before_write(NvnTexture *t, VkImageAspectFlags full, const cha
         CopyAlias *a = &aliases[i];
         if (!alias_valid(a)) { alias_drop(i); continue; }
         if (a->dst != t) continue;
-        // (LARECOMP_VK_COPY_OPT=2: all aspects even then - for comparing the stencil-only copy's cost)
+        // (CEUS_VK_COPY_OPT=2: all aspects even then - for comparing the stencil-only copy's cost)
         alias_copy(a, ((TexBackend *)t->backend)->aspect & (copy_opt() == 2 ? ~0u : ~full), why);
         alias_drop(i);
     }
@@ -3201,10 +3321,10 @@ static float mv_vp[2][16];
 static float fsr2_jx, fsr2_jy;
 static uint64_t fsr2_jit_frame = ~0ull, fsr2_ok_frame = ~0ull;
 static uint32_t fsr2_scene_w, fsr2_scene_h;  // (the scene depth's size: mv_note_draw)
-static bool fsr2_wanted(void) {  // (F1 > Video > Temporal anti-aliasing; LARECOMP_FSR2=0 / 1 overrides it)
+static bool fsr2_wanted(void) {  // (F1 > Video > Temporal anti-aliasing; CEUS_FSR2=0 / 1 overrides it)
     static int env = -2;
-    if (env == -2) env = ENV("LARECOMP_FSR2") ? atoi(ENV("LARECOMP_FSR2")) != 0 : -1;
-    return env >= 0 ? env : g_settings.taa;
+    if (env == -2) env = ENV("CEUS_FSR2") ? atoi(ENV("CEUS_FSR2")) != 0 : -1;
+    return env >= 0 ? env : g_settings.taa != 0;
 }
 static void fsr2_frame_jitter(void) {
     extern uint64_t vk_frame_counter(void);
@@ -3214,7 +3334,7 @@ static void fsr2_frame_jitter(void) {
     fsr2_jx = fsr2_jy = 0;
     if (!fsr2_wanted() || !fsr2_scene_w || fsr2_ok_frame + 1 != f) return;
     static uint32_t index;
-    vk_fsr2_jitter(index++, fsr2_scene_w, fsr2_scene_w, &fsr2_jx, &fsr2_jy);
+    (g_settings.taa == 2 ? vk_fsr3_jitter : vk_fsr2_jitter)(index++, fsr2_scene_w, fsr2_scene_w, &fsr2_jx, &fsr2_jy);
 }
 // The 3D scene's passes take the jitter: those drawing with the scene's depth (a scalable, non-square depth target
 // at its level 0) - not the shadow maps, the depth pyramid's levels, the full-screen passes or the HUD
@@ -3266,7 +3386,12 @@ static void mv_note_draw(Prog *pr) {
     if (fabsf(a0 * b5 - a1 * b4 + a2 * b3 + a3 * b2 - a4 * b1 + a5 * b0) < 1e-9f) return;
     mv_frame[1] = mv_frame[0], memcpy(mv_vp[1], mv_vp[0], sizeof mv_vp[0]);
     mv_frame[0] = f, memcpy(mv_vp[0], m, sizeof mv_vp[0]);
-    if (g_settings.fov >= FOV_MIN && g_settings.fov <= FOV_MAX && g_settings.fov != FOV_DEFAULT) {
+    // (only with the old field of view - CEUS_FOV_UBO=1, the camera's buffer rescaled afterwards. Since v0.26.7 the
+    // game's own projection is built wider (hle/widescreen.c rt_ceus_proj_aspect): this matrix has it already, and
+    // scaling it again made every motion vector wrong at fov != 60 - FSR's picture grainy while moving, 2026-11-21)
+    static int fov_ubo = -1;
+    if (fov_ubo < 0) fov_ubo = ENV("CEUS_FOV_UBO") && atoi(ENV("CEUS_FOV_UBO")) != 0;
+    if (fov_ubo && g_settings.fov >= FOV_MIN && g_settings.fov <= FOV_MAX && g_settings.fov != FOV_DEFAULT) {
         float fov_scale = tanf(30.0f * (float)M_PI / 180.0f) / tanf(((float)g_settings.fov * 0.5f) * (float)M_PI / 180.0f);
         for (int i = 0; i < 8; i++) mv_vp[0][i] *= fov_scale;
     }
@@ -3300,7 +3425,7 @@ static void alias_draw_check(void) {
 static void resolve_feedback(Prog *pr) {
     nfeedback = 0;
     static int off = -1;
-    if (off < 0) off = ENV("LARECOMP_NO_FEEDBACK") != NULL;
+    if (off < 0) off = ENV("CEUS_NO_FEEDBACK") != NULL;
     if (off) return;
     ShaderInfo *infos[2] = {pr->vi, pr->fi};
     for (int sg = 0; sg < 2; sg++)
@@ -3324,7 +3449,7 @@ static void resolve_feedback(Prog *pr) {
             for (int k = 0; k < nfeedback; k++) have |= feedback_tex[k] == t;
             if (have || nfeedback == 4) continue;
             static int nosnap = -1;
-            if (nosnap < 0) nosnap = ENV("LARECOMP_NO_SNAPSHOT_REUSE") != NULL;
+            if (nosnap < 0) nosnap = ENV("CEUS_NO_SNAPSHOT_REUSE") != NULL;
             int si = -1;
             for (int k = 0; k < 8; k++) if (snap_tex[k] == t) si = k;
             bool self_write = t == st.rt.depth && st.ds[0] && st.ds[1];
@@ -3374,10 +3499,10 @@ static VkDescriptorBufferInfo ubo_span(VkSpan s, uint64_t size) {
 // Lean constant blocks: the scale table (66 rows, 1 KB) and the driver constants (up to 2 KB) were zero-filled in
 // full and compared in full per stage and draw, although only a few rows / entries carry anything. These build and
 // compare only those (the scale table's rows 0..ntex and 65; the driver constants' storage buffer entries below the
-// size the shader reads) and write the same bytes as before. LARECOMP_VK_NO_CBUF_LEAN=1: the full blocks, as before.
+// size the shader reads) and write the same bytes as before. CEUS_VK_NO_CBUF_LEAN=1: the full blocks, as before.
 static int cbuf_lean_v = -1;
 static bool cbuf_lean(void) {
-    if (cbuf_lean_v < 0) cbuf_lean_v = getenv("LARECOMP_VK_NO_CBUF_LEAN") == NULL;
+    if (cbuf_lean_v < 0) cbuf_lean_v = getenv("CEUS_VK_NO_CBUF_LEAN") == NULL;
     return cbuf_lean_v;
 }
 // The scale table of a graphics stage: rows 0..nt and 65 of rs are set, the rows between are zero (not read from rs).
@@ -3429,7 +3554,7 @@ static VkSpan rscale_dedupe(int sg, const float rs[66][4], int nt) {
 // copies stay where they are across switches (the allocator walks past them; rs_copy_make), so the GPU's own writes
 // into a copy survive; a copy unused for 10 s is released. At ~100 KB a frame that wait is long satisfied; a half
 // filling within one submission (not a real case) binds the original for that draw.
-// LARECOMP_OVERLAP_SNAP=0: off (everything in place, as before: shows the race).
+// CEUS_OVERLAP_SNAP=0: off (everything in place, as before: shows the race).
 #define SNAP_HALF (8ull << 20)
 #define SNAP_RING (2 * SNAP_HALF)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
@@ -3460,7 +3585,7 @@ static bool snap_on(void) {
     if (snap_state >= 0) return snap_state;
     uint64_t heap = kernel_heap_size();
     if (!heap) return false;  // (not decided yet)
-    const char *e = getenv("LARECOMP_OVERLAP_SNAP");
+    const char *e = getenv("CEUS_OVERLAP_SNAP");
     snap_state = (!e || atoi(e) != 0) && overlap_on();
     if (snap_state) {
         snap_base = (heap + 0xFFFF) & ~0xFFFFull;  // (minImportedHostPointerAlignment: 64 KB at most)
@@ -3566,7 +3691,7 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
         if (kept) {
             static int n;
             extern uint64_t renderer_exec_frame(void);
-            if (n++ < 20 || getenv("LARECOMP_LOG_BINDS"))
+            if (n++ < 20 || getenv("CEUS_LOG_BINDS"))
                 LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr,
                     (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame());
         }
@@ -3601,21 +3726,21 @@ static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of ent
 // Page granularity (4 KB; 16 KB and 64 KB kernels on arm64 Linux as the kernel reports): a store into a neighbour on
 // the same page marks the range too (the lists share a page) - copied, the safe side - except a page shared with a
 // small parameter block (watch_check), and a single write (an initialisation) doesn't copy (snap_storage).
-// LARECOMP_OVERLAP_WATCH=0: off (compute-only ranges get the one-frame hash probe, as before).
+// CEUS_OVERLAP_WATCH=0: off (compute-only ranges get the one-frame hash probe, as before).
 static bool heap_is_userptr(void);  // (with the heap import below)
 static int pages_cpu_written(uint64_t addr, uint64_t size, uint32_t since, uint32_t *now);  // (the page tables below)
 #define WATCH_PAGE 4096ull  // (the page tables' page, VC_PAGE below)
 static bool watch_on(void) {
     static int on = -1;
     if (on < 0) {
-        const char *e = getenv("LARECOMP_OVERLAP_WATCH");
+        const char *e = getenv("CEUS_OVERLAP_WATCH");
         uint32_t g;
         on = !e || atoi(e) != 0;
         if (on && pages_cpu_written(HEAP_BASE, 4096, 0, &g) < 0) {
             on = 0;
             LOG("[vk] storage write watch off: no page write tracking%s (the hash probe instead)\n", heap_is_userptr() ? " over a userptr heap import" : "");
         } else LOG("[vk] storage write watch %s (compute-bound ranges copied once the OS's page write tracking sees a CPU write; no page protection)\n",
-                   on ? "on" : "off (LARECOMP_OVERLAP_WATCH=0)");
+                   on ? "on" : "off (CEUS_OVERLAP_WATCH=0)");
     }
     return on;
 }
@@ -3775,13 +3900,13 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     return c ? c : addr;
 }
 
-// (debug) LARECOMP_LOG_BINDS=1: guest memory the GPU reads in place, per frame (bytes bound; distinct ranges once),
+// (debug) CEUS_LOG_BINDS=1: guest memory the GPU reads in place, per frame (bytes bound; distinct ranges once),
 // and the ranges of the previous frame whose contents the game rewrote by the time this frame is translated: with
 // the frame fence deferred (overlap) the GPU may still read them - the racing data. kind: 0 vertex, 1 index,
 // 2 storage (a draw's read), 3 compute slot.
 static void bind_note(int kind, uint64_t addr, uint64_t size) {
     static int on = -1;
-    if (on < 0) on = getenv("LARECOMP_LOG_BINDS") != NULL;
+    if (on < 0) on = getenv("CEUS_LOG_BINDS") != NULL;
     if (!on || addr < HEAP_BASE || addr - HEAP_BASE + size > HEAP_MAX || size < 8) return;
     extern int nvn_pool_flags_at(uint64_t addr);
     enum { REC = 8192 };
@@ -3953,30 +4078,30 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
     if (size > r.size && r.size) size = r.size;
     if (size < 16) size = 16;
     // F1 > Video > Field of view: the scene camera's projection rows scaled (clip x and y alike). The window's shape
-    // is not done here any more: Pokémon Legends: Arceus's projection builder takes it (tools/pla_patches.py,
-    // runtime/hle/widescreen.c rt_pla_proj_aspect, PR #6) - scaling clip x here as well would widen the view twice.
+    // is not done here any more: Pokémon Legends: Arceus's projection builder takes it (tools/ceus_patches.py,
+    // runtime/hle/widescreen.c rt_ceus_proj_aspect, PR #6) - scaling clip x here as well would widen the view twice.
     // Pokémon Legends: Arceus: the scene camera is slot 5 (CB8 in the translated shaders), rows: view 0-3, projection
     // 4-7, view-projection 8-11 (449 of the 460 vertex shaders reading CB8 build gl_Position from rows 8-11; found
     // 2026-11-12 decompiling cache/spirv). Fragment shaders project with it too (screen-space effects): both stages
     // get the scaled copy.
     // (v0.26.5 guessed the camera from any vertex UBO with a perspective-looking row: it took slot 7, the per-object
     // world matrices (CB10), and squashed objects along world x - the FOV slider had no visible effect on the view)
-    // LARECOMP_CAM_SLOT=<n>: another slot (-1: off), LARECOMP_CAM_GENERIC=1: that old guess as well,
-    // LARECOMP_LOG_CAM=1: the camera rows as found (once per stage and size), =2: also every UBO slot seen in a widened
+    // CEUS_CAM_SLOT=<n>: another slot (-1: off), CEUS_CAM_GENERIC=1: that old guess as well,
+    // CEUS_LOG_CAM=1: the camera rows as found (once per stage and size), =2: also every UBO slot seen in a widened
     // pass (first 16 floats, 96 lines), to find other cameras (particles, effects).
     if ((stage == 0 || (stage == 1 && !g_game_is_la)) && r.addr && size >= 64) {
         float fov_scale = 1.0f;
         // (Pokémon Legends: Arceus: the field of view is the camera's own now - runtime/hle/widescreen.c
-        // rt_pla_proj_aspect; LARECOMP_FOV_UBO=1: scaled here as before)
+        // rt_ceus_proj_aspect; CEUS_FOV_UBO=1: scaled here as before)
         static int fov_ubo = -1;
-        if (fov_ubo < 0) fov_ubo = g_game_is_la || (ENV("LARECOMP_FOV_UBO") && atoi(ENV("LARECOMP_FOV_UBO")) != 0);
+        if (fov_ubo < 0) fov_ubo = g_game_is_la || (ENV("CEUS_FOV_UBO") && atoi(ENV("CEUS_FOV_UBO")) != 0);
         if (fov_ubo && g_settings.fov >= FOV_MIN && g_settings.fov <= FOV_MAX && g_settings.fov != FOV_DEFAULT) {
             fov_scale = tanf(30.0f * (float)M_PI / 180.0f) / tanf(((float)g_settings.fov * 0.5f) * (float)M_PI / 180.0f);
         }
         static int log_cam = -1, cam_slot = -2, cam_generic = -1;
-        if (log_cam < 0) log_cam = getenv("LARECOMP_LOG_CAM") ? atoi(getenv("LARECOMP_LOG_CAM")) : 0;
-        if (cam_slot == -2) cam_slot = getenv("LARECOMP_CAM_SLOT") ? atoi(getenv("LARECOMP_CAM_SLOT")) : 5;
-        if (cam_generic < 0) cam_generic = getenv("LARECOMP_CAM_GENERIC") ? atoi(getenv("LARECOMP_CAM_GENERIC")) != 0 : 0;
+        if (log_cam < 0) log_cam = getenv("CEUS_LOG_CAM") ? atoi(getenv("CEUS_LOG_CAM")) : 0;
+        if (cam_slot == -2) cam_slot = getenv("CEUS_CAM_SLOT") ? atoi(getenv("CEUS_CAM_SLOT")) : 5;
+        if (cam_generic < 0) cam_generic = getenv("CEUS_CAM_GENERIC") ? atoi(getenv("CEUS_CAM_GENERIC")) != 0 : 0;
         const float *u = (const float *)(uintptr_t)r.addr;
         if (log_cam >= 2 && fabsf(pass_sx - pass_sy) > 0.01f * pass_sy) {
             static int nlog;
@@ -4064,10 +4189,10 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
     // snapshot: later CPU writes must not leak in. Shared by the draws of one submission binding the same range:
     // within a command list nothing writes guest memory (no inline UpdateUniformBuffer: that writes through below
     // and drops the shared copies).
-    // (lazy heap chunks) pointers in it import their chunks: scanned once per shared copy (LARECOMP_VK_NO_SCAN_ONCE=1:
+    // (lazy heap chunks) pointers in it import their chunks: scanned once per shared copy (CEUS_VK_NO_SCAN_ONCE=1:
     // at every draw, as before)
     static int scan_once = -1;
-    if (scan_once < 0) scan_once = getenv("LARECOMP_VK_NO_SCAN_ONCE") == NULL;
+    if (scan_once < 0) scan_once = getenv("CEUS_VK_NO_SCAN_ONCE") == NULL;
     if (gc_lazy && si->uses_gmem && scan_once) return ubo_span(guest_copy_ex(r.addr, size, true), size);
     if (gc_lazy && si->uses_gmem) gc_scan_pointers((const uint32_t *)(uintptr_t)r.addr, size);
     return ubo_span(guest_copy(r.addr, size), size);
@@ -4076,11 +4201,11 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
 // Global memory (shader LDG/STG, maxwell_gmem_base = gwin_base): the guest memory window imported as a GPU buffer
 // (VK_EXT_external_memory_host), zero-copy like metal.m's g_guest_buffer, so compute results land in guest
 // memory. The import pins its pages, so it covers only the heap the game set up (SetHeapSize), made on first use.
-// LARECOMP_VK_NO_GMEM=1: no import, reads return zero.
+// CEUS_VK_NO_GMEM=1: no import, reads return zero.
 static VkBuffer gmem_buf;
 static VkDeviceMemory gmem_mem;
 static uint64_t gmem_size;
-// LARECOMP_VK_GMEM_WINDOW=<MB>: import only the top <MB> of the heap instead of all of it. On the Steam Deck the 3.2 GB host-pointer (userptr) import is
+// CEUS_VK_GMEM_WINDOW=<MB>: import only the top <MB> of the heap instead of all of it. On the Steam Deck the 3.2 GB host-pointer (userptr) import is
 // revalidated by amdgpu at every submit: 1.75 ms x 75 submits a frame, 87 % of the render thread (6.7 fps; 21 fps without the import). Z-A's compute
 // storage buffers all sit in an 8 MB spot near the heap's end. gmem_lo: heap offset of the import's first byte (0: the whole heap).
 static uint64_t gmem_lo, gmem_window;
@@ -4095,7 +4220,7 @@ static uint64_t gmem_lo, gmem_window;
 // GPU has finished it (gsh_writeback). Transform feedback goes to its mirror (xm_*), vertex / index data are copied
 // as with no import at all (guest_direct), GPU-filled indirect parameters are read from their ring copy (gsh_find).
 // Without this, shader global memory read zero: no dialogue or menu text, invisible (transform-feedback skinned)
-// characters. Storage ranges outside the import window are copied as well. LARECOMP_VK_GMEM_SHADOW=0: off (zeros).
+// characters. Storage ranges outside the import window are copied as well. CEUS_VK_GMEM_SHADOW=0: off (zeros).
 static bool gmem_shadow;
 static uint8_t *gsh_ptr;    // the ring's mapping
 static uint64_t gsh_head;   // its next free byte
@@ -4244,21 +4369,21 @@ static bool gsh_create(uint64_t lo, uint64_t size) {
 // The window is anchored at the end of the physical region (gwin_max: constant for the session, so shaders may bake it): [lo, gwin_max).
 // Only with a physical-memory window (no heap), else the whole heap as before. The generated shader code computes ga = addr - base, ok = ga < size,
 // so translate_program / build_compute set base and size to the window too (the window changed them by lo: text and buildings read the wrong place).
-// default: on an integrated GPU (the Steam Deck: the full import cost 87 % of the render thread), 256 MB; LARECOMP_VK_GMEM_WINDOW=0 imports it all
+// default: on an integrated GPU (the Steam Deck: the full import cost 87 % of the render thread), 256 MB; CEUS_VK_GMEM_WINDOW=0 imports it all
 static void gmem_window_init(void) {
-    const char *w = ENV("LARECOMP_VK_GMEM_WINDOW");
+    const char *w = ENV("CEUS_VK_GMEM_WINDOW");
     gmem_window = w ? strtoull(w, NULL, 10) << 20 : g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 256ull << 20 : 0;
 }
 // A game with a heap besides the physical window (Pokémon Legends Arceus) spreads its storage buffers lower: its glyph
 // instances 450 KB below the top 256 MB, its exposure's compute buffers ~790 MB below the top - read as zero outside
-// the window (no dialogue text, every character overexposed). It gets the top 1 GB (unless LARECOMP_VK_GMEM_WINDOW
+// the window (no dialogue text, every character overexposed). It gets the top 1 GB (unless CEUS_VK_GMEM_WINDOW
 // says otherwise). Not the whole pool: the import makes the driver keep all of it resident, and the whole 3.2 GB on a
 // 7.4 GB machine pushed the rest into swap - vkQueueSubmit2 stalled 20-30 s, twice in half an hour of play.
 static void gmem_window_get(uint64_t *lo, uint64_t *len) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;  // (the translator and the render thread - run_queued_now - both ask)
     pthread_once(&once, gmem_window_init);
     uint64_t w = gmem_window;
-    if (w && w < (1ull << 30) && !ENV("LARECOMP_VK_GMEM_WINDOW") && kernel_heap_size()) w = 1ull << 30;
+    if (w && w < (1ull << 30) && !ENV("CEUS_VK_GMEM_WINDOW") && kernel_heap_size()) w = 1ull << 30;
     if (!w || !gwin()->phys || gwin_max <= w) { *lo = 0; *len = gwin_max; return; }
     *lo = (gwin_max - w) & ~0xFFFFFull;
     *len = gwin_max - *lo;
@@ -4306,10 +4431,10 @@ static bool host_import(uint64_t off, uint64_t size, VkBuffer *out_buf, VkDevice
 // the first submission), and the heap is imported in lazy chunks instead - decided here, at device creation (vk_exec_init),
 // before any shader is translated or the game starts. Costs: the import pins HEAP_MAX of RAM for a moment (well under a
 // second). Any other failure: logged, and the heap is imported as one buffer as before.
-// LARECOMP_VK_SIM_HEAP_OOM=1: the probe runs, then reports out of memory (tests the fallback on any GPU).
+// CEUS_VK_SIM_HEAP_OOM=1: the probe runs, then reports out of memory (tests the fallback on any GPU).
 static bool whole_import_probe_oom(void) {
     const uint64_t size = HEAP_MAX, align = 64 << 10;  // (minImportedHostPointerAlignment: 4 KB here, 64 KB at most)
-    const char *sim = getenv("LARECOMP_VK_SIM_HEAP_OOM");
+    const char *sim = getenv("CEUS_VK_SIM_HEAP_OOM");
     rec_drain();  // (the queue below is the recorder's: idle and empty while this runs)
     uint64_t t0 = plat_now_ns();
     VkResult r = VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -4357,7 +4482,7 @@ static bool whole_import_probe_oom(void) {
     if (mem) vkFreeMemory(g_vk.dev, mem, NULL);
     free(raw);
     bool oom = r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY;
-    if (r == VK_SUCCESS && sim && atoi(sim)) { oom = true; r = VK_ERROR_OUT_OF_DEVICE_MEMORY; step = "simulated (LARECOMP_VK_SIM_HEAP_OOM)"; }
+    if (r == VK_SUCCESS && sim && atoi(sim)) { oom = true; r = VK_ERROR_OUT_OF_DEVICE_MEMORY; step = "simulated (CEUS_VK_SIM_HEAP_OOM)"; }
     unsigned ms = (unsigned)((plat_now_ns() - t0) / 1000000);
     if (oom)
         LOG("[vk] guest heap: one import of %llu MB ran out of memory (%s, error %d, %u ms): falling back to chunks "
@@ -4376,14 +4501,14 @@ static bool gmem_import(uint64_t lo, uint64_t size) {
     VkBuffer buf;
     VkDeviceMemory mem;
 #ifdef _WIN32
-    // (test, #39 #72) LARECOMP_VK_GMEM_PREFAULT=1: every page of the window touched before the import - committed
+    // (test, #39 #72) CEUS_VK_GMEM_PREFAULT=1: every page of the window touched before the import - committed
     // pages the game never wrote have no physical page yet, and a driver that maps only the pages present at the
     // import would fault a shader's read of one. An atomic add of 0: a guest thread's store at the same moment stays.
-    const char *pf = ENV("LARECOMP_VK_GMEM_PREFAULT");
+    const char *pf = ENV("CEUS_VK_GMEM_PREFAULT");
     if (pf && atoi(pf)) {
         uint64_t t0 = SDL_GetTicksNS();
         for (uint64_t a = gwin_base + lo; a < gwin_base + lo + size; a += 4096) __atomic_fetch_add((volatile uint32_t *)(uintptr_t)a, 0, __ATOMIC_RELAXED);
-        LOG("[vk] gmem prefault: %llu MB touched in %llu ms (LARECOMP_VK_GMEM_PREFAULT)\n", (unsigned long long)(size >> 20),
+        LOG("[vk] gmem prefault: %llu MB touched in %llu ms (CEUS_VK_GMEM_PREFAULT)\n", (unsigned long long)(size >> 20),
             (unsigned long long)((SDL_GetTicksNS() - t0) / 1000000));
     }
 #endif
@@ -4402,7 +4527,9 @@ static bool gmem_import(uint64_t lo, uint64_t size) {
     gmem_mem = mem;
     gmem_size = size;
     gmem_lo = lo;
-    LOG("[vk] guest heap imported for shader global memory: %llu MB from heap offset %llu MB\n", (unsigned long long)(size >> 20), (unsigned long long)(lo >> 20));
+    LOG("[vk] shader memory bound: %s base %#llx, offset %llu MiB, range %llu MiB\n",
+        gwin()->phys ? "physical" : "heap", (unsigned long long)gwin_base,
+        (unsigned long long)(lo >> 20), (unsigned long long)(size >> 20));
     return true;
 }
 
@@ -4418,8 +4545,8 @@ static bool gmem_import(uint64_t lo, uint64_t size) {
 // itself, through its own DRM file as for any vkMapMemory. Else the memory is exported as a dma-buf and that is
 // mmapped there - which some systems refuse (issue #92: RX 6800 XT, Mesa 25.0.7, "Permission denied"), and then
 // the whole heap was a userptr import again.
-// Default on for RADV; LARECOMP_VK_HEAP_DMABUF=0 off, =1 on any Linux driver with dma-buf export or placed maps.
-// LARECOMP_VK_HEAP_PLACED=0: the dma-buf mapping even where placed maps exist (tests).
+// Default on for RADV; CEUS_VK_HEAP_DMABUF=0 off, =1 on any Linux driver with dma-buf export or placed maps.
+// CEUS_VK_HEAP_PLACED=0: the dma-buf mapping even where placed maps exist (tests).
 #ifdef __linux__
 static bool gmem_dmabuf;  // the heap is the driver's memory mapped at HEAP_BASE
 static bool gmem_placed;  // ... by the driver (vkMapMemory2KHR, placed): unmapped through it at a reboot
@@ -4470,8 +4597,8 @@ static void heap_unmap_placed(void) {
 }
 
 static bool guest_heap_dmabuf(void) {
-    if (gmem_buf || !g_vk.dev || !(g_vk.dmabuf || g_vk.map_placed) || getenv("LARECOMP_VK_NO_GMEM")) return false;
-    const char *e = getenv("LARECOMP_VK_HEAP_DMABUF");
+    if (gmem_buf || !g_vk.dev || !(g_vk.dmabuf || g_vk.map_placed) || getenv("CEUS_VK_NO_GMEM")) return false;
+    const char *e = getenv("CEUS_VK_HEAP_DMABUF");
     if (e ? !atoi(e) : !strstr(g_vk.props.deviceName, "RADV")) return false;
     const uint64_t size = HEAP_MAX;
     VkPhysicalDeviceMemoryProperties mp;
@@ -4498,7 +4625,7 @@ static bool guest_heap_dmabuf(void) {
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &eb, .size = size,
                              .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                                       VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT};
-    const char *pe = getenv("LARECOMP_VK_HEAP_PLACED");
+    const char *pe = getenv("CEUS_VK_HEAP_PLACED");
     bool placed = g_vk.map_placed && (!pe || atoi(pe));
     if (!placed && !g_vk.dmabuf) { LOG("[vk] heap as driver memory: no way to map it here\n"); return false; }
     bi.pNext = placed ? NULL : &eb;  // (an exportable buffer only for the dma-buf mapping)
@@ -4598,7 +4725,7 @@ mapped:;
 // submission (amdgpu; the CPU and GPU stop overlapping - Steam Deck, issue #181: 30 fps on Beta 4, 20 with tracking
 // over the whole-heap import). Chunks only make the re-check smaller, not the wait. So with any userptr import,
 // tracking is off, as on Beta 4 (the vertex cache and the texture checks go without it). NVIDIA's own driver pins
-// the pages instead and keeps it. Decided here, at boot, before any query protected a page. LARECOMP_WRITE_TRACKING=1:
+// the pages instead and keeps it. Decided here, at boot, before any query protected a page. CEUS_WRITE_TRACKING=1:
 // on anyway.
 static bool gmem_userptr;  // the heap is imported by host pointer: userptr (vertex cache default, vcache_lookup)
 static bool heap_is_userptr(void) { return gmem_userptr; }  // (the storage write watch: off over a userptr import)
@@ -4614,10 +4741,17 @@ static const char *heap_tracking_reason(void) {  // (overlap_on: why there is no
 // The whole heap as one userptr import (not chunks) on AMD: each submission has amdgpu check all of its pages
 static bool heap_whole_userptr(void) { return gmem_userptr && !gc_lazy && g_vk.props.vendorID == 0x1002; }
 
-void backend_guest_heap_prepare(void) {
+void backend_guest_heap_prepare(bool uses_heap_window) {
     gmem_userptr = false;
 #ifdef __linux__
-    guest_heap_dmabuf();
+    // Placed mappings and dma-bufs cover HEAP_BASE only. Ceus allocates its
+    // glyph instances and other shader data in a separate physical region.
+    // A prebound HEAP_MAX buffer is larger than that region, so gmem_info's
+    // growth check would otherwise reuse it and read unrelated memory.
+    if (uses_heap_window) guest_heap_dmabuf();
+    else LOG("[vk] shader memory: deferring import until the physical window is known (heap mapping skipped)\n");
+#else
+    (void)uses_heap_window;
 #endif
     if (!g_vk.dev) return;
     gmem_chunk_shift();  // (the chunk / lazy decision, before the first draw binds anything)
@@ -4625,7 +4759,7 @@ void backend_guest_heap_prepare(void) {
     // driver memory: write tracking can't watch that mapping (its queries over the heap would fail; PAGEMAP_SCAN
     // refuses a range without userfaultfd write protection), so it's off there too
     if (gmem_dmabuf) { plat_write_tracking_off("the guest heap is driver memory"); return; }
-    if (!g_vk.host_import || getenv("LARECOMP_VK_NO_GMEM") || g_vk.props.vendorID == 0x10DE) return;
+    if (!g_vk.host_import || getenv("CEUS_VK_NO_GMEM") || g_vk.props.vendorID == 0x10DE) return;
     gmem_userptr = true;
     plat_write_tracking_off(gc_lazy ? "the guest heap is imported in userptr chunks" : "the guest heap is a userptr import");
 #endif
@@ -4636,10 +4770,10 @@ static uint64_t gmem_tried;  // heap size the import was last attempted for (gme
 static VkDescriptorBufferInfo gmem_info(void) {
     static int off = -1, shadow = 0;
     if (off < 0) {  // (lazy: chunks instead; no host import: the shadow ring, gsh_*)
-        const char *e = ENV("LARECOMP_VK_GMEM_SHADOW");
+        const char *e = ENV("CEUS_VK_GMEM_SHADOW");
         // (=1 forces it where the import exists too: the tablet's path tested on a PC)
-        shadow = !gc_lazy && !ENV("LARECOMP_VK_NO_GMEM") && (e ? atoi(e) != 0 : !g_vk.host_import);
-        off = ENV("LARECOMP_VK_NO_GMEM") != NULL || (!g_vk.host_import && !shadow) || gc_lazy;
+        shadow = !gc_lazy && !ENV("CEUS_VK_NO_GMEM") && (e ? atoi(e) != 0 : !g_vk.host_import);
+        off = ENV("CEUS_VK_NO_GMEM") != NULL || (!g_vk.host_import && !shadow) || gc_lazy;
     }
     uint64_t want = (gwin_want() + 0xFFFF) & ~0xFFFFull;
     if (want > gwin_max) want = gwin_max;
@@ -4647,7 +4781,10 @@ static VkDescriptorBufferInfo gmem_info(void) {
     gmem_window_get(&wlo, &wlen);
     if (!gmem_window) wlo = 0;
     static int nlog;
-    if (!nlog++) LOG("[vk] gmem: window %llu MB, import %s\n", (unsigned long long)(want >> 20), off ? "off" : shadow ? "shadow (no host import)" : "on");
+    if (!nlog++) LOG("[vk] shader memory: %s pool %llu MiB, requested offset %llu MiB, range %llu MiB, %s\n",
+                     gwin()->phys ? "physical" : "heap", (unsigned long long)(want >> 20),
+                     (unsigned long long)(wlo >> 20), (unsigned long long)(wlen >> 20),
+                     gc_lazy ? "lazy chunks" : off ? "import disabled" : shadow ? "shadow (no host import)" : "import enabled");
     if (!off && want > gmem_lo + gmem_size && !(shadow ? gsh_create(wlo, gwin_max - wlo) : gmem_import(wlo, want - wlo))) {
         LOG("[vk] guest heap import failed (%llu MB): shader global memory reads return zero\n", (unsigned long long)(want >> 20));
         off = 1;
@@ -4663,7 +4800,7 @@ static VkDescriptorBufferInfo gmem_info(void) {
 // - a GPU whose storage buffers can't span HEAP_MAX (maxStorageBufferRange: 1 GB on Intel): binding one range past
 //   that limit is out of spec, and the UHD 630's driver then read garbage beyond 1 GB: dark lighting, black objects
 //   (issue #8). Lazy chunks as below (device.c lazy_heap_predicted); where they aren't possible (or with
-//   LARECOMP_VK_GMEM_LAZY=0), windows of the one imported heap, one binding each;
+//   CEUS_VK_GMEM_LAZY=0), windows of the one imported heap, one binding each;
 // - lazy import (gmem_lazy): on Linux/AMD the import is a userptr buffer and amdgpu checks every page of such a buffer
 //   again on each submission - 3.2 GB of heap, ~45 ms of driver time a frame (issues #40, #51). The dma-buf heap
 //   (guest_heap_dmabuf) avoids that, but needs a cached host-visible memory type that can hold HEAP_MAX, and APUs
@@ -4682,9 +4819,9 @@ static VkDescriptorBufferInfo gmem_info(void) {
 //   they put every allocation on the driver's global BO list.
 //   Default on RADV when the dma-buf heap doesn't apply, wherever one storage buffer can't span the heap and where the
 //   system memory heap (or its budget) can't hold one import of it (8 GB laptops: issue #205), and where one import
-//   was tried at the start and ran out of memory (whole_import_probe_oom; LARECOMP_VK_SIM_HEAP_OOM=1 simulates it);
-//   LARECOMP_VK_GMEM_LAZY=1 anywhere (tests), =0 off.
-// LARECOMP_VK_GMEM_CHUNK_MB=<n> forces chunks of n MB (a power of two, 1 GB at most), =0 one buffer.
+//   was tried at the start and ran out of memory (whole_import_probe_oom; CEUS_VK_SIM_HEAP_OOM=1 simulates it);
+//   CEUS_VK_GMEM_LAZY=1 anywhere (tests), =0 off.
+// CEUS_VK_GMEM_CHUNK_MB=<n> forces chunks of n MB (a power of two, 1 GB at most), =0 one buffer.
 #define GC_MAX GMEM_CHUNKS_MAX
 static struct {
     VkBuffer buf;
@@ -4746,7 +4883,7 @@ static bool gmem_lazy(void) {
     static int lazy = -1;
     if (lazy >= 0) return lazy;
     lazy = g_vk.lazy_heap;
-    if (!lazy && g_vk.heap_probe && !getenv("LARECOMP_VK_NO_GMEM")) lazy = whole_import_probe_oom();
+    if (!lazy && g_vk.heap_probe && !getenv("CEUS_VK_NO_GMEM")) lazy = whole_import_probe_oom();
     if (lazy && (!g_vk.host_import || !g_vk.bda || !g_vk.ssbo_chunks)) {
         LOG("[vk] lazy heap import: not possible here (%s)\n", !g_vk.host_import ? "no host memory import" : !g_vk.bda ? "no buffer device addresses" : "no stores from fragment / vertex shaders");
         lazy = 0;
@@ -4772,10 +4909,10 @@ static void gmem_chunk_decide(void) {
     if (!g_game_is_la || !game_files_are_la("extracted")) {
         gc_lazy = maxwell_gmem_lazy = maxwell_gmem_fs_miss = false;
         gc_shift = 0, gc_n = 0, gc_shift_decided = 0;
-        LOG("[vk] guest memory: direct linear physical window import (full pool)\n");
+        LOG("[vk] guest memory: direct linear physical window import\n");
         return;
     }
-    const char *e = getenv("LARECOMP_VK_GMEM_CHUNK_MB");
+    const char *e = getenv("CEUS_VK_GMEM_CHUNK_MB");
     uint64_t lim = g_vk.props.limits.maxStorageBufferRange;
     gc_lazy = gmem_lazy();
     shift = 0;
@@ -4807,8 +4944,8 @@ static void gmem_chunk_decide(void) {
     gc_shift = (uint32_t)shift;
     gc_n = shift ? n : 0;
     maxwell_gmem_lazy = gc_lazy;
-    maxwell_gmem_fs_miss = gc_lazy && getenv("LARECOMP_VK_GMEM_FS_MISS") && atoi(getenv("LARECOMP_VK_GMEM_FS_MISS")) != 0;
-    if (maxwell_gmem_fs_miss) LOG("[vk] lazy chunks: every fragment shader counts misses, no early tests (LARECOMP_VK_GMEM_FS_MISS)\n");
+    maxwell_gmem_fs_miss = gc_lazy && getenv("CEUS_VK_GMEM_FS_MISS") && atoi(getenv("CEUS_VK_GMEM_FS_MISS")) != 0;
+    if (maxwell_gmem_fs_miss) LOG("[vk] lazy chunks: every fragment shader counts misses, no early tests (CEUS_VK_GMEM_FS_MISS)\n");
     if (shift) LOG("[vk] guest heap bound to shaders in %llu MB %s (storage buffers up to %llu MB here)\n",
                    (unsigned long long)(1ull << shift) >> 20, gc_lazy ? "chunks, imported as the game binds them" : "windows", (unsigned long long)lim >> 20);
     gc_shift_decided = shift;
@@ -5039,12 +5176,12 @@ static VkDescriptorSet gmem_chunk_set(const int dk[GMEM_DIRECT_MAX]) {
 // Lazy mode, a draw: the imported chunks under its vertex / fragment storage buffers, in slot order (shader.h
 // GMEM_DIRECT_MAX): gd[] for the shaders' GDirect push constants (the range each GDir<k> covers), dk[] the chunks for
 // the set's GDir<k> bindings. A range over two chunks gives both. Accesses there are storage buffer loads, not the table.
-// LARECOMP_VK_GMEM_DIRECT=0: none (every access through the table, as before; no shader change).
+// CEUS_VK_GMEM_DIRECT=0: none (every access through the table, as before; no shader change).
 static void gmem_direct_pick(uint32_t stages, uint32_t gd[GMEM_DIRECT_MAX * 4], int dk[GMEM_DIRECT_MAX]) {
     static int on = -1;
     if (on < 0) {
-        on = !getenv("LARECOMP_VK_GMEM_DIRECT") || atoi(getenv("LARECOMP_VK_GMEM_DIRECT")) != 0;
-        if (!on) LOG("[vk] lazy chunks: storage buffer chunks through the table too (LARECOMP_VK_GMEM_DIRECT=0)\n");
+        on = !getenv("CEUS_VK_GMEM_DIRECT") || atoi(getenv("CEUS_VK_GMEM_DIRECT")) != 0;
+        if (!on) LOG("[vk] lazy chunks: storage buffer chunks through the table too (CEUS_VK_GMEM_DIRECT=0)\n");
     }
     memset(gd, 0, sizeof(uint32_t) * GMEM_DIRECT_MAX * 4);
     for (int j = 0; j < GMEM_DIRECT_MAX; j++) dk[j] = -1;
@@ -5075,8 +5212,8 @@ static void gmem_direct_pick(uint32_t stages, uint32_t gd[GMEM_DIRECT_MAX * 4], 
 // Binds the chunk set for a draw / dispatch whose shaders (stages: a mask of 1 << stage) use global memory: their storage
 // buffers' chunks first.
 static void gmem_chunk_bind(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout layout, uint32_t set_index, uint32_t stages) {
-    static int log_sb = -1;  // LARECOMP_LOG_GMEM_SBUF=1: each distinct storage buffer bound to a gmem shader, once
-    if (log_sb < 0) log_sb = getenv("LARECOMP_LOG_GMEM_SBUF") != NULL;
+    static int log_sb = -1;  // CEUS_LOG_GMEM_SBUF=1: each distinct storage buffer bound to a gmem shader, once
+    if (log_sb < 0) log_sb = getenv("CEUS_LOG_GMEM_SBUF") != NULL;
     for (int stage = 0; stage < 6; stage++) {
         if (!(stages & (1u << stage))) continue;
         for (int i = 0; i < 16; i++) {
@@ -5158,12 +5295,13 @@ static bool gmem_covers(uint64_t off, uint64_t size) {
 // such a dispatch its bound storage buffers (sorted, merged) are copied into a device-local buffer, the address table
 // (binding GMAP_BUFFER_INDEX) tells the shader (translate.c, GLSL compute) where each range sits, loads and stores
 // inside them use that copy, and a shader that stores gets the ranges copied back to the heap right after it.
-// Accesses outside the table use the heap as before. LARECOMP_VK_GMEM_FAST=0: no copy (empty table: everything goes
+// Accesses outside the table use the heap as before. CEUS_VK_GMEM_FAST=0: no copy (empty table: everything goes
 // to the heap, the old behaviour).
 #define GFAST_SIZE (32ull << 20)
 static VkBuffer gfast_buf;
 static VmaAllocation gfast_mem;
 static uint32_t gmap_tab[(GMAP_MAX + 1) * 4];  // this dispatch's table (stage_set copies it into binding 20)
+static uint64_t gfast_gen;  // (bumped by every compute gfast_prepare: it reuses gfast_buf from offset 0)
 static VkBufferCopy gfast_cp[GMAP_MAX];       // its copies heap -> gfast_buf
 static int gfast_n;
 // The copy back after a storing dispatch: only the bound buffers' own bytes, gfast_buf -> heap. The merged ranges
@@ -5177,7 +5315,7 @@ static int gfast_back_n;
 // mesh's counts there while the GPU worked on its copy; the copy back restored the old mesh's (Pokémon Z-A: ~12% of
 // the culled draws used another mesh's index range - sheets and beams across the sky, the player sunk in a grey slab).
 // So a twin of the copy, untouched by the dispatch, goes along, and a merge shader writes back only the words that
-// differ from it. LARECOMP_VK_GFAST_MERGE=0: the plain copy back.
+// differ from it. CEUS_VK_GFAST_MERGE=0: the plain copy back.
 static VkBuffer gorig_buf;
 static VmaAllocation gorig_mem;
 static VkPipeline gmerge_pipe;
@@ -5187,7 +5325,7 @@ static int gmerge_on = -1;
 static bool gfast_stores;  // (set before gfast_prepare: the dispatch stores to global memory)
 
 static bool gmerge_init(void) {
-    if (gmerge_on < 0) gmerge_on = !ENV("LARECOMP_VK_GFAST_MERGE") || atoi(ENV("LARECOMP_VK_GFAST_MERGE")) != 0;
+    if (gmerge_on < 0) gmerge_on = !ENV("CEUS_VK_GFAST_MERGE") || atoi(ENV("CEUS_VK_GFAST_MERGE")) != 0;
     if (!gmerge_on || gmerge_pipe) return gmerge_on && gmerge_pipe;
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = GFAST_SIZE,
                              .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
@@ -5227,19 +5365,34 @@ static VkDescriptorBufferInfo gfast_info(void) {
 // heap's import (host memory), every vertex was a scattered write across PCIe: 3 ms of GPU time a frame (7 with
 // mods/MaxLOD). Instead the sessions write a device-local mirror of the arena (XFB_BUFFER_INDEX), the vertex streams
 // inside parts written that way read it (guest_direct), and at each session's end the parts written are copied back
-// to the heap (one small DMA transfer), for anything else that reads them there. Ranges outside the mirror's 64 MB
-// window go to the heap as before. LARECOMP_VK_XFB_MIRROR=0: off, =1: on. Off by default on AMD GPUs (#22: an RX 9070 XT
+// to the heap (one small DMA transfer), for anything else that reads them there. Ranges outside the mirror's window go
+// to the heap as before. CEUS_VK_XFB_MIRROR=0: off, =1: on. Off by default on AMD GPUs (#22: an RX 9070 XT
 // lost the device on an invalid GPU read in exactly these skinning draws, with robust access on and submissions made
 // one at a time) - their transform feedback goes to the heap's import as before the mirror.
-#define XM_SIZE (64ull << 20)
+//
+// The window's size and where it sits: Z-A's arena is a few MB, PLA's skinning arena spans ~66 MB in two segments (the
+// lower one starts ~63 MB below the first buffer of a session), so the old 64 MB window 16 MB below covered only the
+// upper half. The draws that fell outside it still wrote the heap across PCIe, and every one of those stalls the GPU's
+// command front end 0.1-2 ms whatever its geometry: 22.8 such draws a frame, 10 ms of the 64x64 pass. 128 MB placed
+// 96 MB below covers the whole arena (0 slow draws, 0.42 ms a frame, 51.8 -> 57.2 fps). It costs 128 MB of
+// device-local memory, so it is only taken when the heap can spare 8 GB and maxStorageBufferRange allows it; the old
+// 64 / 16 otherwise. CEUS_XM_SIZE_MB / CEUS_XM_BELOW_MB override both. Like the placement, the size is settled
+// at the first session and does not change after it.
+#define XM_SIZE_MB 64u
+#define XM_BELOW_MB 16u
+#define XM_BIG_SIZE_MB 128u
+#define XM_BIG_BELOW_MB 96u
+#define XM_BIG_MIN_FREE (8ull << 30)  // (device-local budget this process must have left to ask for 128 MB)
 #define XM_CHUNK 256ull
 static VkBuffer xm_buf;
 static VmaAllocation xm_mem;
 static uint64_t xm_lo;  // guest address of the mirror's first byte (0: not placed yet)
+static uint64_t xm_size = (uint64_t)XM_SIZE_MB << 20;   // the window (xm_window, at the first session)
+static uint64_t xm_below = (uint64_t)XM_BELOW_MB << 20;  // how far below that first buffer it starts
 // the frame each chunk was last written by transform feedback (+1; 0: never): only this frame's are read from the
 // mirror - the game reuses the arena's memory (other data written by the CPU when areas / outfits change: read from
 // the mirror, a stale skinning drew the player black)
-static uint32_t xm_written[XM_SIZE / XM_CHUNK];
+static uint32_t *xm_written;  // (one per XM_CHUNK of the window: made with it, which can be 64 or 128 MB)
 static VkBufferCopy xm_back[256];  // this submission's written ranges (mirror -> heap)
 static int xm_back_n;
 static bool xm_draw;  // this draw's transform feedback goes to the mirror
@@ -5247,16 +5400,16 @@ static bool xm_draw;  // this draw's transform feedback goes to the mirror
 static bool xm_on(void) {
     static int on = -1;
     if (on < 0) {
-        const char *e = ENV("LARECOMP_VK_XFB_MIRROR");
+        const char *e = ENV("CEUS_VK_XFB_MIRROR");
         int cs = g_settings.gpu_compat[GPU_XFB_MIRROR];  // (F1 > Compatibility)
         on = e ? atoi(e) != 0 : cs != GPU_AUTO ? cs == GPU_ON : g_vk.props.vendorID != 0x1002;
-        if (!on && !e) LOG("[vk] transform feedback mirror off (%s; LARECOMP_VK_XFB_MIRROR=1: on)\n",
+        if (!on && !e) LOG("[vk] transform feedback mirror off (%s; CEUS_VK_XFB_MIRROR=1: on)\n",
                            cs == GPU_OFF ? "F1 > Compatibility" : "this AMD GPU, F1 > Compatibility to turn it on");
     }
     return on && (g_vk.host_import || gmem_shadow);  // (the shadow too: transform-feedback skinned characters)
 }
 
-static bool xm_inside(uint64_t a, uint64_t n) { return xm_lo && a >= xm_lo && a + n <= xm_lo + XM_SIZE; }
+static bool xm_inside(uint64_t a, uint64_t n) { return xm_lo && a >= xm_lo && a + n <= xm_lo + xm_size; }
 
 static bool xm_all_written(uint64_t a, uint64_t n) {
     if (!n || !xm_inside(a, n)) return false;
@@ -5266,23 +5419,67 @@ static bool xm_all_written(uint64_t a, uint64_t n) {
     return true;
 }
 
+// How big the window is and where it starts, decided once (the placement is fixed after the first session too). The
+// 128 MB form needs the device-local heap to be able to spare it: VMA's budget for a heap is the driver's estimate of
+// what this process may still allocate, so a card already holding the heap import and its texture cache says no here
+// instead of failing the allocation on the first skinning draw. Bound as one storage buffer, the window's range must
+// also fit maxStorageBufferRange (the spec's floor is exactly 128 MB), and both placements are 1 MB multiples so the
+// copy offsets stay 4-aligned after the first buffer's address is masked to 1 MB.
+static void xm_window(void) {
+    static int done;
+    if (done) return;
+    done = 1;
+    const char *es = ENV("CEUS_XM_SIZE_MB"), *eb = ENV("CEUS_XM_BELOW_MB");
+    if (es || eb) {  // (escape hatch: the one not given takes the default that goes with the size)
+        uint64_t mb = es ? strtoul(es, NULL, 10) : (eb ? XM_BIG_SIZE_MB : XM_SIZE_MB);
+        if (mb < XM_BELOW_MB) mb = XM_BELOW_MB;
+        uint64_t below = eb ? strtoul(eb, NULL, 10) : mb >= XM_BIG_SIZE_MB ? XM_BIG_BELOW_MB : XM_BELOW_MB;
+        xm_size = mb << 20, xm_below = below << 20;
+    } else {
+        const VkPhysicalDeviceMemoryProperties *mp;
+        VmaBudget b[VK_MAX_MEMORY_HEAPS];
+        uint64_t room = 0;
+        vmaGetMemoryProperties(g_vk.vma, &mp);
+        vmaGetHeapBudgets(g_vk.vma, b);
+        for (uint32_t i = 0; i < mp->memoryHeapCount; i++)
+            if ((mp->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && b[i].budget > b[i].usage &&
+                b[i].budget - b[i].usage > room)
+                room = b[i].budget - b[i].usage;
+        if (room >= XM_BIG_MIN_FREE && g_vk.props.limits.maxStorageBufferRange >= ((uint64_t)XM_BIG_SIZE_MB << 20))
+            xm_size = (uint64_t)XM_BIG_SIZE_MB << 20, xm_below = (uint64_t)XM_BIG_BELOW_MB << 20;
+    }
+    if (xm_size > g_vk.props.limits.maxStorageBufferRange)  // (a device that reports less than the spec's floor)
+        xm_size = (uint64_t)XM_SIZE_MB << 20, xm_below = (uint64_t)XM_BELOW_MB << 20;
+    if (xm_below + (1ull << 20) > xm_size)  // (the first buffer must land inside the window)
+        xm_below = (uint64_t)XM_BELOW_MB << 20;
+    LOG("[vk] transform feedback mirror: %llu MB, %llu MB below the first buffer\n",
+        (unsigned long long)(xm_size >> 20), (unsigned long long)(xm_below >> 20));
+}
+
 // before a transform feedback draw: can its buffers all go to the mirror? (then they're marked written, and queued
 // for the copy back)
 static bool xm_prepare(void) {
     if (!xm_on() || !gmem_buf) return false;
     if (!xm_buf) {
-        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = XM_SIZE,
+        xm_window();
+        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = xm_size,
                                  .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
                                           VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
         VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
         if (vmaCreateBuffer(g_vk.vma, &bi, &ai, &xm_buf, &xm_mem, NULL) != VK_SUCCESS) { xm_buf = VK_NULL_HANDLE; return false; }
+        if (!xm_written && !(xm_written = calloc((size_t)(xm_size / XM_CHUNK), sizeof *xm_written))) {
+            vmaDestroyBuffer(g_vk.vma, xm_buf, xm_mem);  // (no room for the bookkeeping: the heap as before)
+            xm_buf = VK_NULL_HANDLE, xm_mem = VK_NULL_HANDLE;
+            return false;
+        }
     }
     for (int b = 0; b < 4; b++) {
         if (!xfb_addr[b] || !xfb_size[b]) continue;
-        if (!xm_lo) {  // placed around the first session's buffers (the arena is a few MB)
-            uint64_t lo = (xfb_addr[b] & ~0xFFFFFull) - (16ull << 20);
-            xm_lo = lo < gwin_base ? gwin_base : lo;
-            LOG("[vk] transform feedback mirror at %llx (+%llu MB)\n", (unsigned long long)xm_lo, (unsigned long long)(XM_SIZE >> 20));
+        if (!xm_lo) {  // placed around the first session's buffers (Z-A's arena is a few MB, PLA's ~66 MB below them)
+            uint64_t lo = (xfb_addr[b] & ~0xFFFFFull) - xm_below;
+            if (lo > xfb_addr[b]) lo = 0;  // (wrapped below address 0)
+            xm_lo = lo < gwin_base || !lo ? gwin_base : lo;
+            LOG("[vk] transform feedback mirror at %llx (+%llu MB)\n", (unsigned long long)xm_lo, (unsigned long long)(xm_size >> 20));
         }
         if ((xfb_addr[b] & 3) || !xm_inside(xfb_addr[b], xfb_size[b])) return false;
         if (!GM_IN(xfb_addr[b], xfb_size[b])) {  // (also with the whole heap imported: the mirror may reach past its end)
@@ -5329,12 +5526,15 @@ static void xm_copy_back(VkCommandBuffer cb) {
     rec_CmdCopyBuffer(cb, xm_buf, gmem_buf, (uint32_t)xm_back_n, xm_back);
     vk_full_barrier(cb);
     xm_back_n = 0;
+    // (the heap now holds bytes the graphics device copy does not: a later draw whose ranges it already had must not
+    // read that copy without a fresh fill - the skinned vertices the next draws read are exactly this case)
+    gfx_fill_invalid();
 }
 
 static void gfast_prepare(VkCommandBuffer cb) {
     static int on = -1;
     // (on an integrated GPU the heap import is not across PCIe: the copy and the table search only cost, 234 -> 97 ms on a Steam Deck)
-    if (on < 0) { const char *e = ENV("LARECOMP_VK_GMEM_FAST"); on = e ? atoi(e) != 0 : g_vk.props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; }
+    if (on < 0) { const char *e = ENV("CEUS_VK_GMEM_FAST"); on = e ? atoi(e) != 0 : g_vk.props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; }
     memset(gmap_tab, 0, sizeof gmap_tab);
     gfast_n = 0;
     if (!gc_lazy) gmem_info();  // (the heap import, made on first use)
@@ -5368,9 +5568,9 @@ static void gfast_prepare(VkCommandBuffer cb) {
         off += (len + 255) & ~255ull;
     }
     if (!m) return;
-    if (ENV("LARECOMP_LOG_GFAST")) {  // (debug) =<shader code address hex>: that shader's first tables
+    if (ENV("CEUS_LOG_GFAST")) {  // (debug) =<shader code address hex>: that shader's first tables
         static int nlog;
-        if (st.program->stages[5].code_addr == strtoull(ENV("LARECOMP_LOG_GFAST"), NULL, 16) && nlog++ < 40) {
+        if (st.program->stages[5].code_addr == strtoull(ENV("CEUS_LOG_GFAST"), NULL, 16) && nlog++ < 40) {
             LOG("[gfast] cs %llx: %d ranges, %llu KB:", (unsigned long long)st.program->stages[5].code_addr, m, (unsigned long long)(off >> 10));
             for (int i = 0; i < m; i++) LOG(" %llx+%llx", (unsigned long long)(r[i].lo + gwin_base), (unsigned long long)(r[i].hi - r[i].lo));
             LOG("\n");
@@ -5387,6 +5587,7 @@ static void gfast_prepare(VkCommandBuffer cb) {
     gmap_tab[GMAP_MAX * 4] = (uint32_t)m;
     memcpy(gfast_cp, cp, (size_t)m * sizeof cp[0]);
     gfast_n = m;
+    gfast_gen++;
     gfast_back_n = 0;
     for (int i = 0; i < 16; i++) {  // each bound buffer's exact bytes, from wherever its merged range sits
         uint64_t a = st.sbuf[5][i].addr, sz = st.sbuf[5][i].size;
@@ -5398,6 +5599,184 @@ static void gfast_prepare(VkCommandBuffer cb) {
                 break;
             }
     }
+}
+
+// ---- graphics: the same device-local copy for a draw's vertex / fragment storage buffers
+// The heap import is host memory across PCIe on a discrete GPU: a vertex or fragment shader reading it per invocation
+// costs 10-100x the same read from VRAM (PLA: the 64x64 and 480x270 passes whose shaders do it were 81% of the frame,
+// 15.2 of 18.7 ms). translate.c emits the gfind() table lookup for a graphics load when maxwell_gmem_fast_gfx; the
+// ranges it can reach are copied here, once per submission per set of ranges - the draws of a frame share their
+// instance / bone / light buffers. Loads only: a graphics store still goes to the heap, so nothing is copied back
+// except after a storing draw (its graphics atomics wrote this copy, gfast_finish_gfx).
+static uint64_t gfx_sig, gfx_seq = ~0ull, gfx_gen;
+static int gfx_n;                          // (the map that is in gfast_buf now: what a fill left there)
+static VkBufferCopy gfx_back[GMAP_MAX];    // the bound buffers' own bytes, gfast_buf -> heap (after a storing draw)
+static int gfx_back_n;
+static bool gfx_active;                    // (this draw reads through the copy: it filled it, or found it filled)
+static unsigned gfx_stat_copied, gfx_stat_skip, gfx_stat_reason[4], gfx_stat_invalid;  // (debug: CEUS_LOG_GFAST)
+
+// The heap changed under the copy (transform feedback wrote into it): the next draw's ranges are copied again, whatever
+// the signature says. Not a gfast_gen bump - that one also invalidates the compute path's fill, which has its own copy.
+static void gfx_fill_invalid(void) { gfx_sig = 0, gfx_seq = ~0ull; gfx_stat_invalid++; }
+
+// (the copies in and out of gfast_buf, ordered against the shader reads that follow and the atomic writes that
+// precede. A full barrier here is a pipeline flush, and a pass of many small draws pays it once per draw: PLA's 64x64
+// pass has 461 draws with their own storage buffers, and 461 flushes cost 24 ms where one draw of the same pass, whose
+// ranges are already in gfast_buf, costs 5 us)
+#define GFX_SHADERS (VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+static void gfx_dep(VkCommandBuffer cb, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
+                    VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access) {
+    VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = src_stage,
+                           .srcAccessMask = src_access, .dstStageMask = dst_stage, .dstAccessMask = dst_access};
+    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
+    rec_CmdPipelineBarrier2(cb, &di);
+}
+
+// What a draw reads through the device-local copy: the ranges, the gmap table, and - when they are new to this
+// submission - the copies that fill it. Only computes: gfast_gfx_emit records the copy and its barrier, and it must be
+// called with no render pass open (VUID-vkCmdCopyBuffer-renderpass; VUID-vkCmdPipelineBarrier2-srcStageMask-09556 /
+// -None-09553: inside vkCmdBeginRendering only framebuffer-space stages are allowed). NVIDIA tolerates both; Intel and
+// AMD need not, and validation flags them.
+static VkBufferCopy gfx_cp[GMAP_MAX];  // the map that fills gfast_buf: what a fill copied, and where
+static int gfx_cp_n;                   // (copies computed but not yet recorded by gfast_gfx_emit)
+static uint64_t gfx_want_sig, gfx_want_seq, gfx_want_gen;
+static int gfx_want_n;
+
+static void gfast_gfx_want_stat(int reason) {  // (debug, CEUS_LOG_GFAST: is the fill skipped, and if not, why)
+    static int on = -1;
+    if (reason < 0) gfx_stat_skip++;
+    else { gfx_stat_copied++; gfx_stat_reason[reason < 3 ? reason : 3]++; }
+    if (on < 0) on = ENV("CEUS_LOG_GFAST") != NULL;
+    if (on && ((gfx_stat_copied + gfx_stat_skip) % 600) == 0)
+        LOG("[gfast] gfx fill: %u copied, %u skipped; not skipped: ranges %u, submission %u, refill %u, count %u; "
+            "XFB invalidations %u\n", gfx_stat_copied, gfx_stat_skip, gfx_stat_reason[0], gfx_stat_reason[1],
+            gfx_stat_reason[2], gfx_stat_reason[3], gfx_stat_invalid);
+}
+
+static bool gfast_gfx_want(uint32_t stages) {
+    memset(gmap_tab, 0, sizeof gmap_tab);
+    gfx_active = false;
+    gfx_cp_n = 0;
+    if (!maxwell_gmem_fast_gfx || (!gmem_buf && !gc_lazy) || gmem_lo) return false;
+    gfast_info();
+    struct { uint64_t lo, hi; } r[2 * GMAP_MAX];
+    int n = 0;
+    for (int st = 0; st < 2; st++) {
+        if (!(stages & (1u << st))) continue;
+        for (int i = 0; i < 16 && n < 2 * GMAP_MAX; i++) {
+            uint64_t a = sbufs(st)[i].addr, sz = sbufs(st)[i].size;
+            if (!a || !sz || a < gwin_base || !gmem_covers(a - gwin_base, sz)) continue;
+            uint64_t lo = (a - gwin_base) & ~255ull, hi = (a - gwin_base + sz + 255) & ~255ull;
+            uint64_t top = gc_lazy ? gmem_heap_size() : gmem_size;
+            if (hi > top) hi = top;
+            if (hi <= lo) continue;
+            int k = n++;
+            while (k > 0 && r[k - 1].lo > lo) { r[k] = r[k - 1]; k--; }  // (insertion sort by start)
+            r[k].lo = lo; r[k].hi = hi;
+        }
+    }
+    if (!n) return false;
+    int m = 0;
+    for (int i = 0; i < n; i++) {  // merge overlapping / nearby ranges (a small gap costs less than another table entry)
+        if (m && r[i].lo <= r[m - 1].hi + 4096) { if (r[i].hi > r[m - 1].hi) r[m - 1].hi = r[i].hi; }
+        else r[m++] = r[i];
+    }
+    if (m > GMAP_MAX) return false;  // (more ranges than the table holds: the heap as before)
+    uint64_t sig = 1469598103934665603ull;
+    for (int i = 0; i < m; i++) { sig = (sig ^ r[i].lo) * 1099511628211ull; sig = (sig ^ r[i].hi) * 1099511628211ull; }
+    uint64_t seq = vk_pending_seq();
+    uint64_t off = 0;
+    VkBufferCopy cp[GMAP_MAX];  // (built aside: a failure below must leave the map that is in gfast_buf untouched)
+    // (the table is built on every call, not only when the ranges are new: stage_set copies it into the draw's
+    // descriptor set, so skipping that left the table empty and every gmem read of the second draw in a submission went
+    // back to the heap - which is the common case, since the draws of a frame share their buffers. Only the copy of the
+    // ranges into gfast_buf is skipped, below.)
+    for (int i = 0; i < m; i++) {
+        uint64_t len = r[i].hi - r[i].lo;
+        if (off + len > GFAST_SIZE) return false;
+        cp[i] = (VkBufferCopy){r[i].lo, off, len};
+        gmap_tab[i * 4 + 0] = (uint32_t)r[i].lo;
+        gmap_tab[i * 4 + 1] = (uint32_t)len;
+        gmap_tab[i * 4 + 2] = (uint32_t)(off >> 2);
+        off += (len + 255) & ~255ull;
+    }
+    gmap_tab[GMAP_MAX * 4] = (uint32_t)m;
+    gfx_active = true;  // (this draw reads through the copy: it fills it, or finds these ranges already there)
+    if (sig == gfx_sig && seq == gfx_seq && gfx_gen == gfast_gen && m == gfx_n) {
+        gfast_gfx_want_stat(-1);
+        return false;  // (the same ranges are already in gfast_buf from an earlier draw of this submission: only the copy is skipped)
+    }
+    gfast_gfx_want_stat(sig != gfx_sig ? 0 : seq != gfx_seq ? 1 : gfx_gen != gfast_gen ? 2 : 3);
+    memcpy(gfx_cp, cp, sizeof(VkBufferCopy) * (size_t)m);  // (committed only now: gfast_gfx_back reads the map back)
+    gfx_cp_n = m;
+    gfx_want_sig = sig, gfx_want_seq = seq, gfx_want_gen = gfast_gen, gfx_want_n = m;
+    return true;
+}
+
+// The copies gfast_gfx_want asked for, and the barrier that orders them against the shader reads that follow. No render
+// pass may be open here.
+static void gfast_gfx_emit(VkCommandBuffer cb) {
+    if (!gfx_cp_n) return;
+    if (in_pass) {  // (invariant: a copy and a non-framebuffer barrier may not be recorded inside a render pass)
+        static int n;
+        if (n++ < 8) LOG("[vk] gfast: copy recorded inside a render pass (bug)\n");
+    }
+    gmem_copy(cb, gfast_buf, gfx_cp, gfx_cp_n, false);
+    gfx_dep(cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, GFX_SHADERS,
+            VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);  // (write too: an atomic reads the copy)
+    gfx_sig = gfx_want_sig, gfx_seq = gfx_want_seq, gfx_gen = gfx_want_gen, gfx_n = gfx_want_n;
+    gfx_cp_n = 0;
+}
+
+// A storing draw's own bytes, to the heap when its pass ends. Computed here, at the draw that stores, and not in
+// want(): by the time the copy back runs, want() has already installed the next draw's map, and a skipped fill leaves
+// the previous map in place - the same ranges, but not necessarily the entries this draw's atomics wrote. gfx_cp /
+// gfx_n describe what is in gfast_buf at this draw, which is exactly what the atomics wrote into.
+static void gfast_gfx_back(uint32_t stages) {
+    gfx_back_n = 0;
+    for (int st = 0; st < 2 && gfx_back_n < GMAP_MAX; st++) {  // (each bound buffer's exact bytes: the gaps are not ours)
+        if (!(stages & (1u << st))) continue;
+        for (int i = 0; i < 16 && gfx_back_n < GMAP_MAX; i++) {
+            uint64_t a = sbufs(st)[i].addr, sz = sbufs(st)[i].size;
+            if (!a || !sz || a < gwin_base || a - gwin_base + sz > (gc_lazy ? gmem_heap_size() : gmem_size)) continue;
+            uint64_t h = a - gwin_base;
+            for (int j = 0; j < gfx_n; j++)
+                if (h >= gfx_cp[j].srcOffset && h + sz <= gfx_cp[j].srcOffset + gfx_cp[j].size) {
+                    gfx_back[gfx_back_n++] = (VkBufferCopy){gfx_cp[j].dstOffset + (h - gfx_cp[j].srcOffset), h, sz};
+                    break;
+                }
+        }
+    }
+    gfx_back_pending = gfx_back_n != 0;  // (nothing of this draw's is in the copy: nothing to write back)
+}
+
+// After a storing draw, at the end of its pass (vk_end_pass) or before the next draw opens one: its ranges back to the
+// heap (a graphics atomic wrote the device-local copy, gfast_gfx_back; the game, the CPU a frame ahead and any later
+// draw reading the heap must see it). Only the bound buffers' own bytes. No render pass may be open here.
+static void gfast_finish_gfx(VkCommandBuffer cb) {
+    gfx_back_pending = false;
+    if (!gfx_back_n) return;
+    if (in_pass) {  // (invariant: same as gfast_gfx_emit)
+        static int n;
+        if (n++ < 8) LOG("[vk] gfast: copy back recorded inside a render pass (bug)\n");
+    }
+    if (ENV("CEUS_LOG_GFAST")) {
+        static int n;
+        if (n++ < 6) LOG("[gfast] gfx copy back: %d ranges\n", gfx_back_n);
+    }
+    for (int i = 0; i < gfx_back_n; i++)
+        gw_note("draw copy back", gwin_base + gfx_back[i].dstOffset, gfx_back[i].size,
+                st.program ? st.program->stages[1].code_addr : 0);
+    gfx_dep(cb, GFX_SHADERS, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
+            VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+    // (a plain copy, not the dispatch path's merge: these are the bound buffers' own bytes, which the CPU does not
+    // rewrite meanwhile - the merge pass is for a dispatch, where it does)
+    gmem_copy(cb, gfast_buf, gfx_back, gfx_back_n, true);
+    gfx_dep(cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+    gfx_back_n = 0;
+    // (the fill stays valid: these bytes now read the same from the heap and from the copy, so the next draw that wants
+    // them can still skip its copy. gfx_fill_invalid is for a writer the copy does not see - transform feedback)
 }
 
 // After a storing dispatch: its ranges back to the heap (before anything else reads them: draws, the CPU after the fence).
@@ -5424,8 +5803,8 @@ static void gfast_finish(VkCommandBuffer cb) {
         rec_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, gmerge_pipe);
         rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, gmerge_layout, 0, 1, &set, 0, NULL);
         for (int i = 0; i < gfast_back_n; i++) {
-            static int cpu_wins = -1;  // (gfast_merge.comp: a word both rewrote keeps the CPU's; LARECOMP_VK_GFAST_CPU_WINS=0: the dispatch's)
-            if (cpu_wins < 0) cpu_wins = !ENV("LARECOMP_VK_GFAST_CPU_WINS") || atoi(ENV("LARECOMP_VK_GFAST_CPU_WINS")) != 0;
+            static int cpu_wins = -1;  // (gfast_merge.comp: a word both rewrote keeps the CPU's; CEUS_VK_GFAST_CPU_WINS=0: the dispatch's)
+            if (cpu_wins < 0) cpu_wins = !ENV("CEUS_VK_GFAST_CPU_WINS") || atoi(ENV("CEUS_VK_GFAST_CPU_WINS")) != 0;
             uint32_t pc[4] = {(uint32_t)(gfast_back[i].srcOffset / 4), (uint32_t)(gfast_back[i].dstOffset / 4), (uint32_t)(gfast_back[i].size / 4),
                               (uint32_t)cpu_wins};
             rec_CmdPushConstants(cb, gmerge_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
@@ -5447,7 +5826,7 @@ static void gfast_finish(VkCommandBuffer cb) {
 // sequential GPU copy of the written pages in the submission's upload buffer (which completes before its draws) instead
 // of fetches across the bus. Overlapping ranges are separate entries; the per-page generation keeps them all current.
 // Pages the GPU writes itself (a compute dispatch's copy-back, gfast_finish) are never cached: draws over them read the
-// heap in place as before, and so does everything when the OS gives no write tracking. LARECOMP_VK_VCACHE=0: off.
+// heap in place as before, and so does everything when the OS gives no write tracking. CEUS_VK_VCACHE=0: off.
 #define VC_PAGE 4096ull
 #define VC_TAB 8192                   // entries (open addressing)
 #define VC_MAX_RANGE (64ull << 20)    // larger bound ranges: read in place
@@ -5543,11 +5922,11 @@ static int pages_changed_outside(uint64_t addr, uint64_t size, uint32_t since, u
 static int pages_written(uint64_t addr, uint64_t size, uint32_t since, uint32_t *now, bool gpu_unknown) {
     if (!size || !pt_init()) return -1;
     if (addr < gwin_base || addr - gwin_base + size > gwin_max) {
-        static int outside = -1;  // LARECOMP_VK_PAGES_OUTSIDE=0: unknown there, as before (F1 > Compatibility)
-        if (outside < 0) outside = gpu_feature_on(GPU_PAGES_OUTSIDE, "LARECOMP_VK_PAGES_OUTSIDE");
+        static int outside = -1;  // CEUS_VK_PAGES_OUTSIDE=0: unknown there, as before (F1 > Compatibility)
+        if (outside < 0) outside = gpu_feature_on(GPU_PAGES_OUTSIDE, "CEUS_VK_PAGES_OUTSIDE");
         int r = outside ? pages_changed_outside(addr, size, since, now) : -1;
-        static int nlog;  // LARECOMP_LOG_PAGES=1 (debug): the first ranges outside the tracked window
-        if (r < 0 && ENV("LARECOMP_LOG_PAGES") && nlog++ < 12)
+        static int nlog;  // CEUS_LOG_PAGES=1 (debug): the first ranges outside the tracked window
+        if (r < 0 && ENV("CEUS_LOG_PAGES") && nlog++ < 12)
             LOG("[pages] %llx+%llx outside the window %llx+%llx: untracked\n", (unsigned long long)addr,
                 (unsigned long long)size, (unsigned long long)gwin_base, (unsigned long long)gwin_max);
         return r;
@@ -5590,10 +5969,10 @@ static void vc_mark_sbufs(int stage) {
 
 static bool vcache_lookup(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {
     if (vc_on < 0) {
-        const char *e = ENV("LARECOMP_VK_VCACHE");
+        const char *e = ENV("CEUS_VK_VCACHE");
         vc_on = !e || atoi(e) != 0;
-        // integrated GPU with a userptr heap (only with LARECOMP_WRITE_TRACKING=1: tracking is off there otherwise): the
-        // heap already is the GPU's memory, no bus to save - the copies would only cost. LARECOMP_VK_VCACHE=1: on.
+        // integrated GPU with a userptr heap (only with CEUS_WRITE_TRACKING=1: tracking is off there otherwise): the
+        // heap already is the GPU's memory, no bus to save - the copies would only cost. CEUS_VK_VCACHE=1: on.
         if (vc_on && !e && gmem_userptr && g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
             LOG("[vk] vertex cache off: integrated GPU\n");
             vc_on = 0;
@@ -5710,7 +6089,7 @@ void vc_flush(void) {
 
 // Vertex / index data from the imported guest heap (renderer.m bind_guest reads g_guest_buffer the same way): the
 // device-local cache above, else read in place - no per-draw copy, no index scan for the copy size. The game fences its
-// CPU writes as on the Switch. Falls back to copies outside the heap or without the import; LARECOMP_VK_COPY_VERTICES=1
+// CPU writes as on the Switch. Falls back to copies outside the heap or without the import; CEUS_VK_COPY_VERTICES=1
 // forces copies.
 
 // index: an index buffer. Never read from the transform feedback mirror: transform feedback writes vertex data only, the mirror has no INDEX_BUFFER usage (the validation
@@ -5718,7 +6097,7 @@ void vc_flush(void) {
 // chunk) was read from stale mirror bytes: invisible walls and empty text boxes.
 static bool guest_direct(int kind, uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off) {  // kind: 0 vertex, 1 index (bind_note)
     static int copy = -1;
-    if (copy < 0) copy = getenv("LARECOMP_VK_COPY_VERTICES") != NULL;
+    if (copy < 0) copy = getenv("CEUS_VK_COPY_VERTICES") != NULL;
     if (copy || addr < gwin_base) return false;
     bind_note(kind, addr, size);
     if (gc_lazy) {
@@ -5750,6 +6129,7 @@ static int g_cs_n;  // (compute program table below)
 // programs, shared copies - and the heap import: its pages are replaced (re-imported on first use).
 void vk_exec_reset(void) {
     kv_clear(&prog_kv);
+    kv_clear(&live_content);
     kv_clear(&pipe_kv);
     key_gen++;  // (the key memo: the tables' answers are gone)
     ds_gen++;   // (set reuse: the heap import below is destroyed at once)
@@ -5774,7 +6154,7 @@ void vk_exec_reset(void) {
     gsh_ptr = NULL, gmem_shadow = false;  // (the shadow ring went with gmem_buf: made again on first use)
     gsh_reset();
     xm_lo = 0, xm_back_n = 0;  // (the transform feedback mirror: placed again, nothing written yet)
-    memset(xm_written, 0, sizeof xm_written);
+    if (xm_written) memset(xm_written, 0, (size_t)(xm_size / XM_CHUNK) * sizeof *xm_written);
     for (int k = 0; k < gc_n; k++) {  // (lazy chunks: their pages are replaced too)
         if (gc[k].buf) { vkDestroyBuffer(g_vk.dev, gc[k].buf, NULL); vkFreeMemory(g_vk.dev, gc[k].mem, NULL); }
         memset(&gc[k], 0, sizeof gc[k]);
@@ -5796,7 +6176,7 @@ void vk_exec_reset(void) {
 
 // Shadow (sampler*Shadow) slots need a depth view whose format can be compared (VUID-vkCmdDrawIndexed-None-06479):
 // the colour dummy or a colour texture there is replaced by a 1x1 depth dummy at 1.0 (lit, textures.c). Each cause is
-// logged once (LARECOMP_SHADOW_SLOT_LOG=1: every change of cause / handle, up to 200 lines), with the texture's
+// logged once (CEUS_SHADOW_SLOT_LOG=1: every change of cause / handle, up to 200 lines), with the texture's
 // address, size and format, so a run shows why the slot had nothing usable.
 static void shadow_slot_check(int stage, const ShaderTexture *st_, int i, uint64_t h, uint32_t tic, const NvnTexEntry *e,
                               NvnTexture *t, VkImageView *view) {
@@ -5822,7 +6202,7 @@ static void shadow_slot_check(int stage, const ShaderTexture *st_, int i, uint64
     static bool logged[NCAUSE];
     static int last_why = -1;
     static uint64_t last_h;
-    if (verbose < 0) verbose = getenv("LARECOMP_SHADOW_SLOT_LOG") != NULL;
+    if (verbose < 0) verbose = getenv("CEUS_SHADOW_SLOT_LOG") != NULL;
     bool log = !logged[why] || (verbose && nverbose < 200 && (why != last_why || h != last_h));
     if (log) {
         logged[why] = true;
@@ -5859,11 +6239,11 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
         if (e->tex) {
             // Per-frame memo: ~2400 lookups per overworld frame recomputed the view (format / range math, cache
             // probe). The first lookup of a frame still runs vk_view (upload check); a view that may have been
-            // destroyed (eviction, image re-created) bumps vk_view_gen. LARECOMP_VK_NO_TEX_MEMO=1 disables.
+            // destroyed (eviction, image re-created) bumps vk_view_gen. CEUS_VK_NO_TEX_MEMO=1 disables.
             extern uint32_t vk_view_gen;
             extern uint64_t vk_frame_counter(void);
             static int nomemo = -1;
-            if (nomemo < 0) nomemo = ENV("LARECOMP_VK_NO_TEX_MEMO") != NULL;
+            if (nomemo < 0) nomemo = ENV("CEUS_VK_NO_TEX_MEMO") != NULL;
             static struct { NvnTexture *tex; uint64_t vh, frame; uint32_t gen; uint8_t type, has_view; VkImageView view; } memo[1024];
             uint64_t vh = e->has_view ? hash_words(0, &e->view, sizeof e->view) : 0, frame = vk_frame_counter();
             uint32_t ms = (uint32_t)((((uintptr_t)e->tex >> 4) ^ vh ^ (uint64_t)st_->type * 0x9E3779B97F4A7C15ull) & 1023);
@@ -5881,12 +6261,12 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
             {   // A shadow map drawn bigger (textures.c tex_shadow_scale) still reports the game's size to the shaders'
                 // size queries, and Pokemon Z-A spreads its 16 filter taps by (1 / that size) x a radius: the same
                 // blur in the map's coordinates at any size. F1 > Shadow sharpness (shadow_sharpness in the ini;
-                // LARECOMP_SHADOW_SHARP=<s> overrides it), up to the map's own scale: the depth map's size queries
+                // CEUS_SHADOW_SHARP=<s> overrides it), up to the map's own scale: the depth map's size queries
                 // report s times the game's size, so the taps sit s times closer - s times less blur, as many texels
                 // wide as at the game's size. Applies at once. Only the queries see it: the reads use normalized
                 // coordinates (uvs() takes the fraction, not this scale).
                 static int env_sharp = -2;
-                if (env_sharp == -2) { const char *v = ENV("LARECOMP_SHADOW_SHARP"); env_sharp = v ? atoi(v) : -1; }
+                if (env_sharp == -2) { const char *v = ENV("CEUS_SHADOW_SHARP"); env_sharp = v ? atoi(v) : -1; }
                 int sharp = env_sharp >= 0 ? env_sharp : g_settings.shadow_sharp;
                 TexBackend *sb = sharp > 1 ? (TexBackend *)e->tex->backend : NULL;
                 if (sb && sb->shadow_k > 1 && (sb->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
@@ -5915,9 +6295,9 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
         NvnSamplerDesc *sd = &((NvnSamplerDesc *)st.spool->entries)[tsc];
         smp = st_->stencil || st_->sint ? vk_sampler_nearest(sd) : vk_sampler(sd);  // (integer texels: unfiltered)
     }
-    {   // (debug) LARECOMP_CS_DUMMY_TEX=<compute code hex>: that compute shader samples 1x1 black textures
+    {   // (debug) CEUS_CS_DUMMY_TEX=<compute code hex>: that compute shader samples 1x1 black textures
         static uint64_t dummy_cs = ~0ull;
-        if (dummy_cs == ~0ull) dummy_cs = ENV("LARECOMP_CS_DUMMY_TEX") ? strtoull(ENV("LARECOMP_CS_DUMMY_TEX"), NULL, 16) : 0;
+        if (dummy_cs == ~0ull) dummy_cs = ENV("CEUS_CS_DUMMY_TEX") ? strtoull(ENV("CEUS_CS_DUMMY_TEX"), NULL, 16) : 0;
         if (stage == 5 && dummy_cs && st.program && (dummy_cs == 1 || st.program->stages[5].code_addr == dummy_cs))
             view = VK_NULL_HANDLE;  // (1: every compute shader - code addresses change between runs)
     }
@@ -5926,9 +6306,9 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
         // Z-A's GPU occlusion culling reading its depth pyramid (the scene depth's own mip levels). Scaled by 1.5 the
         // levels don't keep the ratio (135 -> 202, 33 -> 50, 16 -> 25), the culling read the wrong depths and dropped
         // visible objects - lamp posts, hedges, parts of buildings vanishing as the player walked. Integer scales are
-        // exact and keep it. The game's frustum and distance culling still run. LARECOMP_FRACTIONAL_OCCLUSION=1: keep it.
+        // exact and keep it. The game's frustum and distance culling still run. CEUS_FRACTIONAL_OCCLUSION=1: keep it.
         static int keep = -1;
-        if (keep < 0) keep = ENV("LARECOMP_FRACTIONAL_OCCLUSION") && atoi(ENV("LARECOMP_FRACTIONAL_OCCLUSION"));
+        if (keep < 0) keep = ENV("CEUS_FRACTIONAL_OCCLUSION") && atoi(ENV("CEUS_FRACTIONAL_OCCLUSION"));
         TexBackend *pb = stage == 5 && view && !keep && ent && ent->tex ? (TexBackend *)ent->tex->backend : NULL;
         if (pb && pb->scalable && pb->levels > 1 && (pb->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) &&
             (pb->sx != floorf(pb->sx) || pb->sy != floorf(pb->sy))) {
@@ -5974,6 +6354,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
     rs[0][0] = rs[0][1] = 1; rs[0][2] = rs[0][3] = 0;
     if (rscale_row0) memcpy(rs[0], rscale_row0, 16);
     rs[65][0] = g_mirror_w; rs[65][1] = rs[65][2] = rs[65][3] = 0;
+    if (stage == 1) rs[65][1] = st.alpha_ref;  // (the alpha test's reference: translate.c's ALPHA_FUNC)
     if (stage == 0 && xfb_on)
         for (int b = 0; b < 4; b++) {
             uint64_t a = xfb_addr[b];
@@ -6008,7 +6389,7 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             w[n].pBufferInfo = &bi[n];
         } else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
             bi[n] = b->binding == GFAST_BUFFER_INDEX ? gfast_info()
-                  : b->binding == XFB_BUFFER_INDEX && xm_draw ? (VkDescriptorBufferInfo){xm_buf, 0, XM_SIZE}
+                  : b->binding == XFB_BUFFER_INDEX && xm_draw ? (VkDescriptorBufferInfo){xm_buf, 0, xm_size}
                   : b->binding == XFB_BUFFER_INDEX && gmem_shadow ? gsh_xfb_dummy() : gmem_info();
             w[n].pBufferInfo = &bi[n];
         } else {
@@ -6089,11 +6470,11 @@ typedef struct { Prog p; ShaderInfo *si; VkPipeline pipe; uint32_t local[3]; uin
 // Compute programs run in 32-lane subgroups, as Maxwell's warps do. The game's compute shaders use ballot / shuffle / vote on a 32-lane warp (Pokémon Z-A's GPU culling
 // counts the visible instances of a batch with ballot + a leader's atomicAdd); AMD drivers run compute in 64-lane waves by default (RADV), where those counts are wrong:
 // whole parts of a scene (walls, arches, lamps, their shadows) were culled, and the translated shader could hang the GPU. Vulkan 1.3 requires the subgroup size control;
-// where the device cannot run 32 lanes (min > 32) nothing changes. LARECOMP_VK_CS_SUBGROUP=0: the driver's choice.
+// where the device cannot run 32 lanes (min > 32) nothing changes. CEUS_VK_CS_SUBGROUP=0: the driver's choice.
 static bool cs_subgroup32(void) {
     static int ok = -1;
     if (ok < 0) {
-        const char *e = ENV("LARECOMP_VK_CS_SUBGROUP");
+        const char *e = ENV("CEUS_VK_CS_SUBGROUP");
         ok = 0;
         if (g_vkc.api >= VK_API_VERSION_1_3 && !(e && !strcmp(e, "0"))) {
             VkPhysicalDeviceSubgroupSizeControlProperties sgp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES};
@@ -6133,7 +6514,28 @@ static void build_compute(void *arg) {
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
     SLOW_FEEDBACK(ci);
+    extern bool g_vk_no_opt;
+    if (g_vk_no_opt) ci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+    // A driver's compiler can crash on one compute shader too (DirectX 12: deep in vulkan_dzn during the startup
+    // preparation): marked like the graphics builds (t_build_*: device.c vk_compile_crash_recover - this worker is
+    // given up, the game goes on, cache/gpu_bad_shaders), by its GLSL's hash and "cs" in place of a fragment shader
+    const uint64_t cs_mark = 0x6373;
+    uint64_t gh = 1469598103934665603ull;
+    for (const char *q = cp->si->msl; *q; q++) gh = (gh ^ (uint8_t)*q) * 1099511628211ull;
+    extern bool vk_shader_bad(uint64_t vs, uint64_t fs);
+    if (vk_shader_bad(gh, cs_mark)) {
+        LOG("[compute] cs %llx: skipped (the driver's compiler crashed on it before)\n", (unsigned long long)cp->code);
+        vkDestroyShaderModule(g_vk.dev, m, NULL);
+        atomic_store(&cp->p.state, 2);
+        build_end(bs);
+        return;
+    }
+    extern __thread uint64_t t_build_vs, t_build_fs;
+    t_build_vs = gh, t_build_fs = cs_mark;
+    t_build_state = &cp->p.state, t_build_slot = bs;
     VkResult r = vkCreateComputePipelines(g_vk.dev, g_vk.pcache, 1, &ci, NULL, &cp->pipe);
+    t_build_vs = t_build_fs = 0;
+    t_build_state = NULL;
     SLOW_FEEDBACK_HIT();
     atomic_fetch_add(&stat_compiles, 1);
     atomic_fetch_add(&builds_done, 1);
@@ -6160,7 +6562,7 @@ static bool translate_compute(CsProg *cp, const uint8_t *code, size_t max, uint6
     maxwell_gmem_base = gwin_base + wl, maxwell_gmem_size = wn;
     maxwell_gmem_chunk_shift = gmem_chunk_shift();
     cp->si = maxwell_translate(code, max, STAGE_COMPUTE, &k);
-    if (ENV("LARECOMP_DUMP_GLSL")) {  // (debug) build/glsl/<code address>.comp
+    if (ENV("CEUS_DUMP_GLSL")) {  // (debug) build/glsl/<code address>.comp
         mkdir("build/glsl", 0755);
         char path[96];
         snprintf(path, sizeof path, "build/glsl/%llx.comp", (unsigned long long)addr);
@@ -6206,7 +6608,7 @@ static CsProg *compute_program(NvnProgram *np) {
     }
     uint64_t ch = shader_stage_hash(ss);
     CsProg *cp = ch && prep_cs_n ? PREP_GET(prep_cs, cs_content_key(ch, local)) : NULL;  // prepared before the game
-    if (cp) {
+    if (cp && atomic_load(&cp->p.state) == 1) {
         cs_tab_put(at, ss->code_addr, fp, cp);
         shader_fp_check(&cp->p.fp[0], ss, "cs");
         return cp;
@@ -6226,12 +6628,14 @@ static CsProg *compute_program(NvnProgram *np) {
 }
 
 // ================================================================== shader preparation (shader_prep.h)
-// Each record: translated here (one thread, the translator isn't re-entrant), compiled and built on the worker
-// threads (run_job), kept in the prep_* tables for the game.
+// Compute translates here. Graphics translation and pipeline builds use workers.
+// Rendering begins only after preparation has drained all dependent jobs.
 typedef struct { void (*fn)(void *); void *arg; } PrepJob;
 static void prep_job_run(void *a) {
     PrepJob *j = a;
+    t_prep_job = true;
     j->fn(j->arg);
+    t_prep_job = false;
     free(j);
     prep_pending--;
 }
@@ -6243,6 +6647,7 @@ static void prep_job(void (*fn)(void *), void *arg) {
 }
 
 static _Atomic int prep_pipe_dups;  // records whose pipeline another record already made
+static _Atomic int prep_tr_failed;  // programs whose translation failed (prep_translate)
 // (Pokémon Z-A: only once the game has set up its physical memory window - the translations bake its base and size
 // in, and before that it's Link's Awakening's heap: the start screen's preparation would have made every program with
 // the wrong one. Z-A's runs at its start instead, shader_prep.c shader_prep_boot)
@@ -6259,19 +6664,19 @@ void renderer_prepare_end(void) {
         pthread_mutex_lock(&prep_lock);
         size_t n = prep_pipes_n;
         pthread_mutex_unlock(&prep_lock);
-        LOG("[vk] prepared %zu pipelines (%d records shared one, vertex input %s)\n", n, atomic_load(&prep_pipe_dups),
-            g_vk.vids ? "dynamic" : "in each pipeline");
+        LOG("[vk] prepared %zu pipelines (%d records shared one, vertex input %s; %d programs failed to translate)\n", n,
+            atomic_load(&prep_pipe_dups), g_vk.vids ? "dynamic" : "in each pipeline", atomic_load(&prep_tr_failed));
         if (g_vk.gpl_probe) gpl_probe();
     }
 }
 
-typedef struct { Pipe *pp; ShaderRec r; } PrepPipe;
+typedef struct PrepPipe { Pipe *pp; ShaderRec r; struct PrepPipe *next; } PrepPipe;
 static void prep_pipeline(void *arg) {
     PrepPipe *a = arg;
     Prog *pr = a->pp->k.prog;
     // its program's compile was queued before (the queue is first in, first out): wait for it to finish
     while (atomic_load(&pr->state) == 0) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
-    if (atomic_load(&pr->state) != 1) { atomic_store(&a->pp->state, 2); free(a); return; }
+    if (atomic_load(&pr->state) != 1) { free(a->pp); free(a); return; }  // (its program failed: queued only once built)
     const ShaderRec *r = &a->r;
     // the pass's attachment formats as begin_pass makes them for these targets
     VkFormat color[8] = {0}, depth = VK_FORMAT_UNDEFINED, stencil = VK_FORMAT_UNDEFINED;
@@ -6295,7 +6700,7 @@ static void prep_pipeline(void *arg) {
     if (!ph) ph = 1;
     // Another record makes the same pipeline (with dynamic vertex input: every record differing only in its vertex
     // layout): built once. Claimed before the build, so records on other worker threads at the same time see it too
-    // (the game skips a draw whose prepared pipeline is still building or failed, as with one it builds itself).
+    // (only successful results are reused by the game after the queue drains).
     pthread_mutex_lock(&prep_lock);
     bool dup = prep_get(prep_pipes, prep_pipes_cap, ph) != NULL;
     if (!dup) prep_put(&prep_pipes, &prep_pipes_cap, &prep_pipes_n, ph, a->pp);
@@ -6304,6 +6709,23 @@ static void prep_pipeline(void *arg) {
     build_pipeline(a->pp);
     if (g_vk.gpl_probe) gpl_probe_note(a->pp);
     free(a);
+}
+
+// A prepared program translated and compiled on a worker (upstream 9dabc93): on the preparing thread alone a first
+// start translated ~2000 programs one by one (most of a 40 s cold start, PLA 2026-11-19). Its records' pipelines wait
+// on it (prep_wait) and are queued once it is built, so no worker waits for another.
+static void prep_translate(void *arg) {
+    Prog *p = arg;
+    bool ok = translate_program_now(p);
+    free((void *)(uintptr_t)p->code[0]), free((void *)(uintptr_t)p->code[1]);
+    p->code[0] = p->code[1] = 0;
+    if (ok) compile_program(p);
+    else atomic_fetch_add(&prep_tr_failed, 1);
+    pthread_mutex_lock(&prep_lock);  // (its state is set: renderer_prepare queues later records itself)
+    PrepPipe *w = p->prep_wait;
+    p->prep_wait = NULL;
+    pthread_mutex_unlock(&prep_lock);
+    for (PrepPipe *n; w; w = n) n = w->next, prep_job(prep_pipeline, w);  // (a failed program's: freed there)
 }
 
 bool renderer_prepare(const ShaderRec *r, const ShaderBlob *vsb, const ShaderBlob *fsb) {
@@ -6326,34 +6748,48 @@ bool renderer_prepare(const ShaderRec *r, const ShaderBlob *vsb, const ShaderBlo
     vkey.flip_x = fkey.flip_x = (r->flags & SR_FLIP_X) != 0;
     for (int i = 0; i < r->nattrib; i++) vkey.attr_kind[i] = (uint8_t)attr_kind(r->attrib[i] & 0xFF);
     for (int i = 0; i < r->ncolor && i < 8; i++) if (r->color[i]) fkey.rt_kind[i] = (uint8_t)rt_kind(r->color[i]);
+    vkey.stencil_slots = r->samplers[0], vkey.sint_slots = r->samplers[1];
+    fkey.stencil_slots = r->samplers[2], fkey.sint_slots = r->samplers[3];
     uint64_t ck = prog_content_key(r->vs, r->fs, &vkey, &fkey);
     Prog *p = PREP_GET(prep_progs, ck);
     if (!p) {
         p = calloc(1, sizeof *p);
-        p->code[0] = (uintptr_t)vsb->code;
-        p->code[1] = (uintptr_t)fsb->code;
         p->cmax[0] = vsb->const_offset ? vsb->const_offset : 0x10000;
         p->cmax[1] = fsb->const_offset ? fsb->const_offset : 0x10000;
         p->vkey = vkey;
         p->fkey = fkey;
         p->prep_vh = r->vs, p->prep_fh = r->fs;
-        bool ok = translate_program_now(p);
-        p->code[0] = p->code[1] = 0;  // (the game files' copies are gone after this call)
-        PREP_PUT(prep_progs, ck, p);  // (failed ones too: the game then skips them as it would its own)
-        if (!ok) return false;
-        prep_job(compile_program, p);
+        p->hash[0] = r->vs, p->hash[1] = r->fs;
+        // (the game files' copies are gone after this call: the job gets its own, with blob_read's zero padding)
+        for (int s = 0; s < 2; s++) {
+            const ShaderBlob *b = s ? fsb : vsb;
+            void *d = b->code ? malloc(b->size + 0x100) : NULL;
+            if (!d) {
+                free((void *)(uintptr_t)p->code[0]);
+                free(p);
+                return false;
+            }
+            p->code[s] = (uintptr_t)memcpy(d, b->code, b->size + 0x100);
+        }
+        PREP_PUT(prep_progs, ck, p);  // Subsequent records share the same translation.
+        prep_job(prep_translate, p);
     }
+    // (a translation that fails later counts as prepared here: renderer_prepare_end logs those)
     if (atomic_load(&p->state) == 2) return false;
     PrepPipe *a = calloc(1, sizeof *a);
     a->pp = calloc(1, sizeof *a->pp);
     a->pp->k.prog = p;
     a->r = *r;
-    prep_job(prep_pipeline, a);
+    pthread_mutex_lock(&prep_lock);
+    bool wait = atomic_load(&p->state) == 0;  // (still translating or compiling: prep_translate queues it)
+    if (wait) a->next = p->prep_wait, p->prep_wait = a;
+    pthread_mutex_unlock(&prep_lock);
+    if (!wait) prep_job(prep_pipeline, a);
     return true;
 }
 
 // ================================================================== graphics pipeline library probe (measurement only)
-// LARECOMP_VK_GPL_PROBE=1 (or =<N>): after shader preparation, the first N prepared pipelines (20; in the order the
+// CEUS_VK_GPL_PROBE=1 (or =<N>): after shader preparation, the first N prepared pipelines (20; in the order the
 // list's records built them) are built again three ways and timed, on the preparing thread, one at a time:
 //   full:      one vkCreateGraphicsPipelines, as the game builds them;
 //   libraries: the four VK_EXT_graphics_pipeline_library parts (vertex input, pre-rasterization with the vertex shader,
@@ -6430,7 +6866,7 @@ out:
 }
 
 static void gpl_probe(void) {
-    const char *e = getenv("LARECOMP_VK_GPL_PROBE");
+    const char *e = getenv("CEUS_VK_GPL_PROBE");
     int want = e && atoi(e) > 1 ? atoi(e) : 20;
     if (want > GPL_PROBE_MAX) want = GPL_PROBE_MAX;
     pthread_mutex_lock(&prep_lock);
@@ -6471,12 +6907,12 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     if (!st.program || !gx || !gy || !gz) return;
     CsProg *cp = compute_program(st.program);
     if (!cp || atomic_load(&cp->p.state) != 1) { SKIP_CS(!cp ? SK_NO_STAGES : atomic_load(&cp->p.state) == 2 ? SK_CS_FAILED : SK_CS_BUILDING); return; }
-    {   // LARECOMP_SKIP_CS=<code address hex> (debug): skip that compute shader's dispatches, to see what it does
+    {   // CEUS_SKIP_CS=<code address hex> (debug): skip that compute shader's dispatches, to see what it does
         static uint64_t skip = ~0ull;
-        if (skip == ~0ull) { const char *e = getenv("LARECOMP_SKIP_CS"); skip = e ? strtoull(e, NULL, 16) : 0; }
+        if (skip == ~0ull) { const char *e = getenv("CEUS_SKIP_CS"); skip = e ? strtoull(e, NULL, 16) : 0; }
         if (skip && st.program->stages[5].code_addr == skip) { SKIP_CS(SK_DEBUG_SKIP); return; }
     }
-    if (cp->si->uses_gmem && ENV("LARECOMP_LOG_CS_SBUF")) {  // (debug) the storage buffers bound to gmem dispatches
+    if (cp->si->uses_gmem && ENV("CEUS_LOG_CS_SBUF")) {  // (debug) the storage buffers bound to gmem dispatches
         static uint64_t seen_cs[16];
         static int seen_n[16];
         int k = 0;
@@ -6507,7 +6943,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
         }
         LOG("\n");
     }
-    if (ENV("LARECOMP_LOG_CS_TEX")) {  // (debug) each compute shader's textures, once
+    if (ENV("CEUS_LOG_CS_TEX")) {  // (debug) each compute shader's textures, once
         static uint64_t seen[64];
         static int nseen;
         uint64_t code = st.program->stages[5].code_addr;
@@ -6575,7 +7011,7 @@ static bool topology(uint32_t mode, VkPrimitiveTopology *t, uint8_t *cls) {
 // Each entry's answer (0 neither, 1 usampler, 2 isampler) is kept per texture pool entry for one submitted command list
 // (exec_gen: the game rewrites its pool between submissions, not within one): every draw went through all 32 slots of
 // its stages, reading each bound texture's NvnTexture and backend - two cache misses a slot, 5.5 % of the render
-// thread at 60 fps. LARECOMP_VK_NO_SLOT_MEMO=1: computed each time.
+// thread at 60 fps. CEUS_VK_NO_SLOT_MEMO=1: computed each time.
 static uint32_t exec_gen;  // (backend_execute: one per submitted command list)
 static int slot_kind(const NvnTexEntry *e) {
     if (!renderer_format_has_stencil(e->tex->format)) return vk_view_int_kind(e->tex, &e->view, e->has_view);
@@ -6586,7 +7022,7 @@ static uint32_t stencil_slots(int stage, uint32_t *sint) {
     *sint = 0;
     if (!st.tpool) return 0;
     static int nomemo = -1;
-    if (nomemo < 0) nomemo = ENV("LARECOMP_VK_NO_SLOT_MEMO") != NULL;
+    if (nomemo < 0) nomemo = ENV("CEUS_VK_NO_SLOT_MEMO") != NULL;
     static struct { const NvnDescPool *pool; uint32_t tic, gen; int kind; } memo[4096];
     for (int s = 0; s < 32; s++) {
         uint64_t h = st.tex[stage][s];
@@ -6620,7 +7056,7 @@ static void xfb_note(void) {
         (unsigned long long)xfb_size[0], (unsigned long long)xfb_addr[1], (unsigned long long)xfb_size[1],
         (unsigned long long)xfb_addr[2], (unsigned long long)xfb_size[2], (unsigned long long)xfb_addr[3],
         (unsigned long long)xfb_size[3]);
-    if (ENV("LARECOMP_DUMP_XFB") && st.program->stages[0].control) {
+    if (ENV("CEUS_DUMP_XFB") && st.program->stages[0].control) {
         char path[96];
         snprintf(path, sizeof path, "build/xfb_%llx.bin", (unsigned long long)vs);
         FILE *f = fopen(path, "wb");
@@ -6629,11 +7065,13 @@ static void xfb_note(void) {
 }
 
 // The draw's state as a variant record (shader_prep.h; as renderer.m: both backends record the same lines)
-static void rec_from_state(ShaderRec *r, bool flip_x, uint32_t mode) {
+static void rec_from_state(ShaderRec *r, const Prog *pr, uint32_t mode) {
     memset(r, 0, sizeof *r);
     r->kind = 'G';
-    r->vs = shader_stage_hash(&st.program->stages[0]);
-    r->fs = shader_stage_hash(&st.program->stages[1]);
+    r->vs = pr->hash[0], r->fs = pr->hash[1];
+    r->samplers[0] = pr->vkey.stencil_slots, r->samplers[1] = pr->vkey.sint_slots;
+    r->samplers[2] = pr->fkey.stencil_slots, r->samplers[3] = pr->fkey.sint_slots;
+    bool flip_x = pr->vkey.flip_x;
     r->flags = (nvn_window_origin() == 0 ? SR_FLIP_Y : 0) | (nvn_depth_mode() == 0 ? SR_DEPTH_MINUS_ONE : 0) | (flip_x ? SR_FLIP_X : 0);
     r->nattrib = (uint8_t)(st.nattrib < 16 ? st.nattrib : 16);
     memcpy(r->attrib, st.attrib, sizeof r->attrib[0] * r->nattrib);
@@ -6662,11 +7100,11 @@ static void rec_from_state(ShaderRec *r, bool flip_x, uint32_t mode) {
     r->poly_fill = st.poly[2] != 1;
 }
 
-// LARECOMP_PREP_CHECK=1 (diagnostics): a pipeline the game builds although its shaders were prepared - logs the
+// CEUS_PREP_CHECK=1 (diagnostics): a pipeline the game builds although its shaders were prepared - logs the
 // fields its key differs in from the closest prepared pipeline of the same shaders (and the draw's variant record)
 static bool prep_check_on(void) {
     static int v = -1;
-    if (v < 0) v = getenv("LARECOMP_PREP_CHECK") && atoi(getenv("LARECOMP_PREP_CHECK"));
+    if (v < 0) v = getenv("CEUS_PREP_CHECK") && atoi(getenv("CEUS_PREP_CHECK"));
     return v;
 }
 
@@ -6745,17 +7183,17 @@ static bool gtao_is_lighting(Prog *pr);
 static void fixed_state(FixedState *f, bool flip_x, bool flip_y, bool native, VkPrimitiveTopology topo) {
     memset(f, 0, sizeof *f);
     static int nodt = -1;
-    if (nodt < 0) nodt = ENV("LARECOMP_NO_DEPTH_TEST") != NULL;
+    if (nodt < 0) nodt = ENV("CEUS_NO_DEPTH_TEST") != NULL;
     f->dt = st.ds[0] && !nodt && pass_depth;
     f->dw = f->dt && st.ds[1];
     VkCompareOp dop = f->dt ? compare_fn(st.ds[2]) : VK_COMPARE_OP_ALWAYS;
     // EQUAL against a depth pre-pass written by a different vertex shader (foliage, trees) needs both shaders to land
     // on identical depths. They do since the translator stopped using unpackHalf2x16 (NVIDIA ran the half math after
-    // it in fp16, differently per shader: black slashes in foliage). LARECOMP_VK_EQUAL_TOL=1 brings back the old
+    // it in fp16, differently per shader: black slashes in foliage). CEUS_VK_EQUAL_TOL=1 brings back the old
     // workaround: LESS_OR_EQUAL with a few ulps of bias towards the camera, which also let walls paint over the
     // plants stuck flat on them (beach) - so it is off.
     static int tol = -1;
-    if (tol < 0) tol = ENV("LARECOMP_VK_EQUAL_TOL") != NULL;
+    if (tol < 0) tol = ENV("CEUS_VK_EQUAL_TOL") != NULL;
     f->equal_tol = dop == VK_COMPARE_OP_EQUAL && tol;
     if (f->equal_tol) dop = VK_COMPARE_OP_LESS_OR_EQUAL;
     f->dop = (uint8_t)dop;
@@ -6769,8 +7207,8 @@ static void fixed_state(FixedState *f, bool flip_x, bool flip_y, bool native, Vk
     }
     uint8_t cull = flip_x ? 0 : st.poly[0];  // (mirror mode's composite: one full-screen quad, either winding)
     f->cull = cull == 1 ? VK_CULL_MODE_FRONT_BIT : cull == 2 ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
-    static int flipw = -1;  // LARECOMP_VK_FLIP_WINDING: invert the front-face mapping (A/B against Metal)
-    if (flipw < 0) flipw = ENV("LARECOMP_VK_FLIP_WINDING") != NULL;
+    static int flipw = -1;  // CEUS_VK_FLIP_WINDING: invert the front-face mapping (A/B against Metal)
+    if (flipw < 0) flipw = ENV("CEUS_VK_FLIP_WINDING") != NULL;
     bool front_ccw = ((st.poly[1] == 1) != flip_y) != (flipw != 0);
     f->ff = front_ccw ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
     f->topo = (uint8_t)(native ? topo : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
@@ -6784,22 +7222,29 @@ static void fixed_state(FixedState *f, bool flip_x, bool flip_y, bool native, Vk
 // one) is built in 1-2 ms, but skipping the draw took the object off the screen for a whole frame - every time a
 // scene came into view, and at different places each run, as the builds' timing varies (trees, buildings, tables
 // blinking or going black for a frame in a recorded play). Up to 4 ms a draw, 6 ms a frame
-// (LARECOMP_VK_SCENE_WAIT_MS, 0: skip at once); past that it's skipped as before - shaders never built before (a
+// (CEUS_VK_SCENE_WAIT_MS, 0: skip at once); past that it's skipped as before - shaders never built before (a
 // moment's pop-in the first time instead of a hitch).
 // One that isn't built within 2 s isn't waited for again (it was 2 s per frame: a black screen at 0.5 fps on a
 // player's PC as a battle began), and the log says what the shader threads were doing. A full-screen draw runs its
 // own build if it's still queued (run_queued_now): it waits for that build, not for every one queued before it.
 static bool wait_scene(_Atomic int *state) {
-    if (atomic_load(state) == 0) queued_job(state, false);  // (its build next: skipped for a frame or two, not until
-                                                             // the whole queue is done; 2: failed, nothing queued)
+    if (atomic_load(state) != 0) return atomic_load(state) == 1;
+    // A mesh can submit the same pending program hundreds of times. Prioritize
+    // and wait on it once per frame. Every draw still checks for completion.
+    static _Atomic int *waited[64];
+    static unsigned count;
     static double budget_ms = -1;
-    if (budget_ms < 0) budget_ms = ENV("LARECOMP_VK_SCENE_WAIT_MS") ? atof(ENV("LARECOMP_VK_SCENE_WAIT_MS")) : 6;
+    if (budget_ms < 0) budget_ms = ENV("CEUS_VK_SCENE_WAIT_MS") ? atof(ENV("CEUS_VK_SCENE_WAIT_MS")) : 6;
     static uint64_t frame = ~0ull, spent_ns;
     uint64_t f = renderer_present_count();
-    if (f != frame) frame = f, spent_ns = 0;
+    if (f != frame) frame = f, spent_ns = 0, count = 0;
+    for (unsigned i = 0; i < count; i++)
+        if (waited[i] == state) return atomic_load(state) == 1;
+    if (count < 64) waited[count++] = state;
+    queued_job(state, false, NULL);
     uint64_t left = (uint64_t)(budget_ms * 1e6) > spent_ns ? (uint64_t)(budget_ms * 1e6) - spent_ns : 0;
     if (left > 4000000ull) left = 4000000ull;
-    if (!left) return false;
+    if (!left) return atomic_load(state) == 1;
     uint64_t t0 = SDL_GetTicksNS(), now = t0;
     while (atomic_load(state) == 0 && (now = SDL_GetTicksNS()) - t0 < left) SDL_DelayPrecise(100000);
     spent_ns += now - t0;
@@ -6827,8 +7272,8 @@ static bool blended(void) {
 }
 static bool wait_built(_Atomic int *state, const CmdRec *r, bool indexed, bool pipe) {
     if (atomic_load(state) == 1) return true;
-    static int wait_all = -1;  // LARECOMP_VK_WAIT_ALL_SMALL=1: every draw of up to 6 vertices waits, as before
-    if (wait_all < 0) wait_all = ENV("LARECOMP_VK_WAIT_ALL_SMALL") != NULL;
+    static int wait_all = -1;  // CEUS_VK_WAIT_ALL_SMALL=1: every draw of up to 6 vertices waits, as before
+    if (wait_all < 0) wait_all = ENV("CEUS_VK_WAIT_ALL_SMALL") != NULL;
     if (r->x[2] > 6 || (!wait_all && (blended() || scene_quad(r)))) return wait_scene(state);
     static _Atomic int *gave_up[64];
     static int ngave_up;
@@ -6901,6 +7346,58 @@ static void vp_box_16_9(void) {
     vp_oy = (ph - st.rt.color[0]->height * u) * 0.5f;
 }
 
+// HUD that follows the world (Pokémon Legends: Arceus, issue #15): the capture reticle around a Pokémon, the map
+// markers over places and the marks above them - placed by the game where its (wide) camera sees the thing, in the
+// HUD's 1920x1080 layout. The 16:9 box that keeps the rest of the HUD in shape put them at the box's same place instead:
+// at 32:9, half their distance from the centre. Such a pane keeps the box's size but sits where the wide picture has
+// its point. Told apart by their texture and pane size (the marks are digits and letters, a texture each, so not by
+// hash): the reticle's halves 200x200, the "!" over a Pokémon that saw you 56x136, the
+// speech bubble over one (46x80 drawn mirrored at 92x80, and its dots), the markers 82x82, their marks
+// 42x46 - no fixed HUD pane has these. A group (the
+// reticle's two mirrored halves; a marker and its marks, drawn after it) shares its first pane's shift, or the halves
+// would part and the marks spread. CEUS_WORLD_HUD=<hash>,...: more of them by texture; =0: off (all boxed);
+// CEUS_LOG_HUD=1: every HUD pane's texture and place, once each (to find them).
+static bool world_hud_pane(uint64_t h, const NvnTexture *t, const float *u) {
+    static uint64_t extra[16];
+    static int nextra = -1;
+    static bool off;
+    if (nextra < 0) {
+        nextra = 0;
+        const char *p = ENV("CEUS_WORLD_HUD");
+        off = p && !strcmp(p, "0");
+        for (; p && *p && !off && nextra < 16;) {
+            extra[nextra++] = strtoull(p, (char **)&p, 16);
+            while (*p == ',') p++;
+        }
+    }
+    if (off) return false;
+    for (int i = 0; i < nextra; i++) if (extra[i] == h) return true;
+    if (h == 0x7436866da8275efcull) return true;  // (the speech bubble's three dots, 16x16)
+    if (!t) return false;
+    unsigned w = t->width, ht = t->height;
+    if (w == 46 && ht == 80 && u[132] == 92 && u[133] == 80) return true;  // (the speech bubble over a Pokémon: a mirrored half)
+    if ((float)w != u[132] || (float)ht != u[133]) return false;  // (the texture drawn at its own size)
+    return (w == 200 && ht == 200) || (w == 82 && ht == 82) || (w == 42 && ht == 46) || (w == 56 && ht == 136);
+}
+// The box at a world pane's place: vp_box_16_9's scale, shifted so the pane's centre (or its group's first pane's)
+// lands where the reshaped target has it
+static void vp_box_world(const float *u) {
+    static uint64_t g_frame;
+    static float g_cx, g_cy, g_ox;
+    vp_box_16_9();
+    float w = u[132], h = u[133], l = u[134], t = u[135];
+    float x = l + w / 2, y = t - h / 2;
+    float X = u[16] * x + u[17] * y + u[19], Y = u[20] * x + u[21] * y + u[23];  // (the pane's centre, layout units)
+    float nx = u[0] * X + u[3];  // (the layout's orthographic projection: x row)
+    float cx = (nx + 1) * 0.5f * (float)st.rt.color[0]->width;  // (its centre, in the target's 1920-wide units)
+    uint64_t fr = renderer_present_count();
+    if (!(fr == g_frame && fabsf(X - g_cx) < 150 && fabsf(Y - g_cy) < 150)) {  // (a new group: placed by this pane)
+        g_ox = cx * (pass_sx - vp_sx);  // (the box's scale; cx lands at cx * pass_sx, its wide place)
+        g_frame = fr, g_cx = X, g_cy = Y;
+    }
+    vp_ox = g_ox;
+}
+
 static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_tp_ = SDL_GetTicksNS();
     if (!st.program) { SKIP(SK_NO_PROGRAM); return; }
@@ -6909,9 +7406,9 @@ static void draw_(CmdRec *r, bool indexed) {
         // be drawn once - Pokémon Legends: Arceus issues 0-instance draws whose other arguments are leftovers, and one
         // (8 targets 64x64) came with a vertex count made of garbage: 8 GB asked for its vertices (#7), a crash on an
         // address built from it, the scene going black first (#12). A count past any real mesh (2^26) is not drawn
-        // either, logged. LARECOMP_DRAW_GUARD=0: as before.
+        // either, logged. CEUS_DRAW_GUARD=0: as before.
         static int guard = -1;
-        if (guard < 0) guard = !ENV("LARECOMP_DRAW_GUARD") || atoi(ENV("LARECOMP_DRAW_GUARD")) != 0;
+        if (guard < 0) guard = !ENV("CEUS_DRAW_GUARD") || atoi(ENV("CEUS_DRAW_GUARD")) != 0;
         uint64_t cnt = r->x[2], inst = r->x[indexed ? 6 : 4];
         if (guard && (!cnt || !inst || cnt > (1u << 26) || inst > (1u << 24))) {
             static int nlog;
@@ -6946,12 +7443,12 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     {   // Stretched-geometry guard: a vertex shader reading attributes past a one-attribute layout (position only) is
         // drawing with another draw's layout - its mesh spreads across the sky (Z-A: 36-byte vertices read as 12).
-        // Skipped until the cause is found; LARECOMP_SKIP_BAD_LAYOUT=0 draws them.
+        // Skipped until the cause is found; CEUS_SKIP_BAD_LAYOUT=0 draws them.
         static int on = -1, fault = -1;
-        if (on < 0) on = !ENV("LARECOMP_SKIP_BAD_LAYOUT") || atoi(ENV("LARECOMP_SKIP_BAD_LAYOUT")) != 0;
-        // (test) LARECOMP_TEST_BAD_LAYOUT=<n>: every n-th draw of a mesh with interleaved vertices (stride >= 24) gets
+        if (on < 0) on = !ENV("CEUS_SKIP_BAD_LAYOUT") || atoi(ENV("CEUS_SKIP_BAD_LAYOUT")) != 0;
+        // (test) CEUS_TEST_BAD_LAYOUT=<n>: every n-th draw of a mesh with interleaved vertices (stride >= 24) gets
         // the bug's layout (position only, stride 12) - the stretching on demand, to test this guard
-        if (fault < 0) fault = ENV("LARECOMP_TEST_BAD_LAYOUT") ? atoi(ENV("LARECOMP_TEST_BAD_LAYOUT")) : 0;
+        if (fault < 0) fault = ENV("CEUS_TEST_BAD_LAYOUT") ? atoi(ENV("CEUS_TEST_BAD_LAYOUT")) : 0;
         static uint64_t nfault;
         if (fault > 0 && st.nattrib > 1 && st.nstream && st.stream[0][0] >= 24 && (pr->vi->attr_mask & ~1u) &&
             (st.attrib[0] & 0xFF) == 0x22 && (st.attrib[0] >> 8 & 0x1F) == 0 && ++nfault % (uint64_t)fault == 0) {
@@ -7002,7 +7499,7 @@ static void draw_(CmdRec *r, bool indexed) {
         static int nskip = -1;
         if (nskip < 0) {
             nskip = 0;
-            for (const char *p = ENV("LARECOMP_SKIP_FSHASH"); p && *p && nskip < 16;) {
+            for (const char *p = ENV("CEUS_SKIP_FSHASH"); p && *p && nskip < 16;) {
                 skip[nskip++] = strtoull(p, (char **)&p, 16);
                 while (*p == ',') p++;
             }
@@ -7010,7 +7507,7 @@ static void draw_(CmdRec *r, bool indexed) {
         for (int i = 0; i < nskip; i++) if (last_hash == skip[i]) { SKIP(SK_DEBUG_SKIP); return; }
         extern bool pot_level_active(void);
         if (last_hash == 0xa2177dbb72197bd9ull && pot_level_active()) { SKIP(SK_HIDDEN); return; }
-        if (g_debug_frame && getenv("LARECOMP_LOG_FSHASH")) LOG("[fshash] fs=%llx hash %016llx\n", (unsigned long long)fs, (unsigned long long)last_hash);
+        if (g_debug_frame && getenv("CEUS_LOG_FSHASH")) LOG("[fshash] fs=%llx hash %016llx\n", (unsigned long long)fs, (unsigned long long)last_hash);
         g_cur_fs_hash = last_hash;
         extern void widescreen_backdrop_seen(uint64_t hash);
         if (last_hash) widescreen_backdrop_seen(last_hash);
@@ -7031,6 +7528,20 @@ static void draw_(CmdRec *r, bool indexed) {
     bool lighting = gtao_is_lighting(pr);
     if (lighting) gtao_before_lighting(pr);  // (GTAO from the scene depth, before the lighting reads the G-buffer)
     if (water_is_surface(pr)) water_before();  // (the depth and the lit image before the water: water_apply)
+    // (gfast) The copies into the device-local heap copy, and a storing draw's copy back, may not be recorded inside a
+    // render pass: end whatever pass is open (begin_pass below reopens it with LOAD ops, its contents kept), record them
+    // with no pass open, and only then open the pass for this draw. Nothing is recorded when the ranges the draw reads
+    // are already in gfast_buf (gfast_gfx_want compares them with the last fill's).
+    bool gf_fill = false;
+    gfx_active = false;  // (set by want() below, for the draws that read through the device-local copy)
+    if (maxwell_gmem_fast_gfx && ((pr->vi && pr->vi->uses_gmem_map) || (pr->fi && pr->fi->uses_gmem_map)))
+        gf_fill = gfast_gfx_want((1u << 0) | (1u << 1));  // (graphics: loads through the device-local copy)
+    if (gfx_back_pending || gf_fill) {
+        vk_end_pass();
+        VkCommandBuffer gcb = vk_cmd();
+        if (gfx_back_pending) gfast_finish_gfx(gcb);  // (the earlier storing draw's bytes, before gfast_buf is refilled)
+        gfast_gfx_emit(gcb);
+    }
     begin_pass();
     if (lighting) gtao_mark(st.rt.ncolor ? st.rt.color[0] : NULL);
     VkCommandBuffer cb = vk_cmd();
@@ -7047,7 +7558,8 @@ static void draw_(CmdRec *r, bool indexed) {
     uint32_t rt_fmt[8] = {0};
     for (int i = 0; i < st.rt.ncolor && i < 8; i++) rt_fmt[i] = st.rt.color[i] ? st.rt.color[i]->format : 0;
     const PipeIn in = {st.attrib, st.nattrib, (const uint32_t (*)[2])st.stream, st.nstream, rt_fmt, st.channel_mask,
-                       st.color_state[0], (const uint8_t (*)[8])st.blend, st.ms[0xC] != 0, cls, st.poly[2] != 1};
+                       st.color_state[0], (const uint8_t (*)[8])st.blend, st.ms[0xC] != 0, cls, st.poly[2] != 1,
+                       st.color_state[2]};
     // the key's parts draw_ adds to pipe_key_fill's: the depth clamp (in depth-only passes - shadow maps: the casters past
     // the light's planes - and in passes without depth - the UI: its quads ask for it, and some lie outside the depth
     // range, the item-count window after using a candy stayed hidden; not in colour passes with depth: Vulkan's clamp
@@ -7056,8 +7568,8 @@ static void draw_(CmdRec *r, bool indexed) {
     // cascades drawn with an 8-bit colour target beside: unclamped, the buildings past the nearest cascade's light planes
     // were clipped from it and their shadows cut off at a line that moved with the player, #43), primitive restart and
     // the depth / stencil state in the pipeline on Vulkan 1.2 drivers
-    static int noclamp = -1, clamp_color = -1;  // LARECOMP_VK_NO_DEPTH_CLAMP=1: ignored; LARECOMP_VK_CLAMP_COLOR=1: in every pass
-    if (noclamp < 0) noclamp = ENV("LARECOMP_VK_NO_DEPTH_CLAMP") != NULL, clamp_color = ENV("LARECOMP_VK_CLAMP_COLOR") != NULL;
+    static int noclamp = -1, clamp_color = -1;  // CEUS_VK_NO_DEPTH_CLAMP=1: ignored; CEUS_VK_CLAMP_COLOR=1: in every pass
+    if (noclamp < 0) noclamp = ENV("CEUS_VK_NO_DEPTH_CLAMP") != NULL, clamp_color = ENV("CEUS_VK_CLAMP_COLOR") != NULL;
     bool square_depth = st.rt.depth && st.rt.depth->width == st.rt.depth->height;
     uint8_t dclamp = st.depth_clamp && !noclamp && (!pass_ncolor || !pass_depth || square_depth || clamp_color);
     uint8_t restart = g_vkc.no_eds2 && st.prim_restart && native && (mode == 3 || mode == 5);  // (as SS_PRE below)
@@ -7074,7 +7586,7 @@ static void draw_(CmdRec *r, bool indexed) {
     Pipe *pp;
     if (pm && pm->pp && pm->gen == key_gen && pm->ncolor == pass_ncolor && pm->samples == pass_samples && pm->depth == pass_depth &&
         pm->stencil == pass_stencil && pm->nattrib == st.nattrib && pm->nstream == st.nstream && pm->channel_mask == in.channel_mask &&
-        pm->blend_on == in.blend_on && pm->a2c == in.a2c && pm->cls == in.topo_class && pm->poly_fill == in.poly_fill &&
+        pm->blend_on == in.blend_on && pm->a2c == in.a2c && pm->cls == in.topo_class && pm->poly_fill == in.poly_fill && pm->alpha_func == in.alpha_func &&
         pm->depth_clamp == dclamp && pm->restart == restart &&
         !memcmp(pm->color, pass_color, npc * sizeof pass_color[0]) && !memcmp(pm->rt_fmt, rt_fmt, sizeof rt_fmt) &&
         !memcmp(pm->attrib, st.attrib, (size_t)nat * 4) && !memcmp(pm->stream, st.stream, (size_t)nst * 8) &&
@@ -7093,19 +7605,19 @@ static void draw_(CmdRec *r, bool indexed) {
         if (!pp) {
             if (shader_rec_recording()) {
                 ShaderRec rec;
-                rec_from_state(&rec, vkey.flip_x, mode);
+                rec_from_state(&rec, pr, mode);
                 shader_rec_note(&rec);
                 shader_seen_code(rec.vs, &st.program->stages[0]);  // (their code for the next start's preparation)
                 shader_seen_code(rec.fs, &st.program->stages[1]);
             }
             pp = prep_pipes_n ? PREP_GET(prep_pipes, ph) : NULL;  // prepared before the game
-            if (pp && memcmp(&pp->k, &k, sizeof k)) pp = NULL;
+            if (pp && (atomic_load(&pp->state) != 1 || memcmp(&pp->k, &k, sizeof k))) pp = NULL;
             if (!pp) {
-                uint64_t vh = shader_stage_hash(&st.program->stages[0]), fh = shader_stage_hash(&st.program->stages[1]);
+                uint64_t vh = pr->hash[0], fh = pr->hash[1];
                 shader_first_visit("pipeline", vh, fh, ph);
                 if (prep_check_on()) {
                     ShaderRec rec;
-                    rec_from_state(&rec, vkey.flip_x, mode);
+                    rec_from_state(&rec, pr, mode);
                     prep_check(&k, vh, fh, &rec);
                 }
                 pp = calloc(1, sizeof *pp);
@@ -7117,7 +7629,7 @@ static void draw_(CmdRec *r, bool indexed) {
         if (pm) {
             pm->gen = key_gen; pm->ncolor = pass_ncolor; pm->samples = pass_samples; pm->depth = pass_depth; pm->stencil = pass_stencil;
             pm->nattrib = st.nattrib; pm->nstream = st.nstream; pm->channel_mask = in.channel_mask; pm->blend_on = in.blend_on;
-            pm->a2c = in.a2c; pm->cls = in.topo_class; pm->poly_fill = in.poly_fill;
+            pm->a2c = in.a2c; pm->cls = in.topo_class; pm->poly_fill = in.poly_fill; pm->alpha_func = in.alpha_func;
             pm->depth_clamp = dclamp; pm->restart = restart;
             memcpy(pm->color, pass_color, sizeof pm->color); memcpy(pm->rt_fmt, rt_fmt, sizeof pm->rt_fmt);
             memcpy(pm->attrib, st.attrib, sizeof pm->attrib); memcpy(pm->stream, st.stream, sizeof pm->stream);
@@ -7127,7 +7639,7 @@ static void draw_(CmdRec *r, bool indexed) {
         }
     }
     {   // a pipeline still building: the draw is skipped (as on Metal) - unless the recorder waits for it at the bind
-        // (LARECOMP_VK_RECORDER_WAIT_PIPES=1, record.c: pipe_resolve), or it is about to be ready (wait_built: one in
+        // (CEUS_VK_RECORDER_WAIT_PIPES=1, record.c: pipe_resolve), or it is about to be ready (wait_built: one in
         // the driver's cache, up to 4 ms); one that failed is always skipped
         int ps = atomic_load(&pp->state);
         if (ps == 2) { SKIP(SK_PIPE_FAILED); return; }
@@ -7176,7 +7688,7 @@ static void draw_(CmdRec *r, bool indexed) {
     {
         float f[3] = {0, 0, 0};
         static int off = -1;
-        if (off < 0) off = ENV("LARECOMP_NO_DEPTH_BIAS") != NULL;
+        if (off < 0) off = ENV("CEUS_NO_DEPTH_BIAS") != NULL;
         bool on = (st.poly[3] & 4) && !off;
         if (on) memcpy(f, st.poly_offset, sizeof f);
         if (equal_tol) { f[1] -= 8; on = true; }  // (see the EQUAL comment above: a few depth ulps nearer)
@@ -7190,9 +7702,9 @@ static void draw_(CmdRec *r, bool indexed) {
     vp_sx = pass_sx; vp_sy = pass_sy; vp_ox = 0; vp_oy = 0;
     // The hooks below look for known textures (texpatch ids, TexBackend.tp > 0) among the fragment textures: one pass
     // finds the texture objects and whether any is known; the loops only run when one is (most draws have none).
-    // LARECOMP_VK_NO_HOOK_PASS=1: every loop looks its textures up, as before.
+    // CEUS_VK_NO_HOOK_PASS=1: every loop looks its textures up, as before.
     static int hook_pass = -1;
-    if (hook_pass < 0) hook_pass = getenv("LARECOMP_VK_NO_HOOK_PASS") == NULL;
+    if (hook_pass < 0) hook_pass = getenv("CEUS_VK_NO_HOOK_PASS") == NULL;
     NvnTexture *ftex[64];
     bool fknown = true;
     if (hook_pass) {
@@ -7255,6 +7767,8 @@ static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_dyn += SDL_GetTicksNS() - prof_td_;
     PROF_T0();
     uint32_t dyn[2 * MAX_BIND], ndyn = 0;  // (set reuse: the sets' dynamic offsets, vertex then fragment)
+    // (the gmap table and its copies were made before begin_pass: gfast_gfx_want / gfast_gfx_emit. stage_set below
+    // copies the table into this draw's descriptor set.)
     VkDescriptorSet vset = stage_set(pr, pr->set_layout[0], 0, 0, pr->vi, NULL, NULL, 0, 0, 0, NULL, dyn, &ndyn);
     PROF_ADD(prof_sets);
     VkDescriptorImageInfo fii[64];
@@ -7313,14 +7827,13 @@ static void draw_(CmdRec *r, bool indexed) {
         extern bool widescreen_ui_boxed(const float *u, uint64_t size);
         const float *u = (const float *)(uintptr_t)st.ubuf[0][0].addr;
         bool boxed = widescreen_ui_boxed(u, st.ubuf[0][0].size);
-        if (boxed) vp_box_16_9();
         // Bands across the layout's whole width in its top or bottom 30% - the battles' dark cinema bars and the thin
         // lines along them - aren't drawn in a window of another shape: boxed they sat inside the picture on a 16:10
         // tablet (the scene showing above and below them), stretched to the window's edge their inner lines still did
         // (user, 2026-11-21: "just remove them"). A 16:9 window keeps them (nothing is boxed there).
-        // LARECOMP_WIDE_UI_BANDS=1: boxed like the rest.
+        // CEUS_WIDE_UI_BANDS=1: boxed like the rest.
         static int bands = -1;
-        if (bands < 0) bands = !ENV("LARECOMP_WIDE_UI_BANDS") || atoi(ENV("LARECOMP_WIDE_UI_BANDS")) == 0;
+        if (bands < 0) bands = !ENV("CEUS_WIDE_UI_BANDS") || atoi(ENV("CEUS_WIDE_UI_BANDS")) == 0;
         extern bool widescreen_ui_pane_bounds(const float *u, uint64_t size, float lo[2], float hi[2]);
         float blo[2], bhi[2];
         if (boxed && bands && widescreen_ui_pane_bounds(u, st.ubuf[0][0].size, blo, bhi) && blo[0] <= -0.99f &&
@@ -7329,6 +7842,23 @@ static void draw_(CmdRec *r, bool indexed) {
             if (nlog++ < 8) LOG("[wide] band not drawn: %.2f..%.2f, fs hash %016llx\n", blo[1], bhi[1], (unsigned long long)g_cur_fs_hash);
             SKIP(SK_HIDDEN);
             return;
+        }
+        if (boxed) {
+            NvnTexture *t0 = st.ubuf[0][0].size == 560 && pr->fi->ntex ? shader_texture_object(1, &pr->fi->tex[0]) : NULL;
+            uint64_t th = t0 && t0->backend ? ((TexBackend *)t0->backend)->data_hash : 0;
+            if (st.ubuf[0][0].size == 560 && world_hud_pane(th, t0, u)) vp_box_world(u);
+            else vp_box_16_9();
+            if (th && ENV("CEUS_LOG_HUD")) {  // (each texture once: its place in the layout)
+                static uint64_t seen[256];
+                static int nseen;
+                bool known = false;
+                for (int i = 0; i < nseen; i++) if (seen[i] == th) known = true;
+                if (!known && nseen < 256) {
+                    seen[nseen++] = th;
+                    LOG("[hud] pane tex %016llx %ux%u at %.1f %.1f size %.0fx%.0f%s\n", (unsigned long long)th, t0->width,
+                        t0->height, u[19], u[23], u[132], u[133], world_hud_pane(th, t0, u) ? " (follows the world)" : "");
+                }
+            }
         }
         if (g_debug_frame && (st.ubuf[0][0].size == 128 || st.ubuf[0][0].size == 560)) {  // (layout pane / font text)
             LOG("[draw]   ui %s %s: proj %g %g %g %g / %g %g %g %g", st.ubuf[0][0].size == 560 ? "pane" : "text",
@@ -7370,6 +7900,8 @@ static void draw_(CmdRec *r, bool indexed) {
                         (pr->vi->uses_gmem ? 1u << STAGE_VERTEX : 0) | (pr->fi->uses_gmem ? 1u << STAGE_FRAGMENT : 0));
     if (pr->vi->uses_gmem_store) vc_mark_sbufs(0);
     if (pr->fi->uses_gmem_store) vc_mark_sbufs(1);
+    if (maxwell_gmem_fast_gfx && gfx_active && (pr->vi->uses_gmem_store || pr->fi->uses_gmem_store))
+        gfast_gfx_back((1u << 0) | (1u << 1));  // (its atomics wrote the device-local copy: those bytes go back, no pass open)
 
     uint64_t prof_t2_ = prof ? SDL_GetTicksNS() : 0;
     // ---- indices (copied; the largest index bounds the vertex data copied below)
@@ -7470,9 +8002,9 @@ static void draw_(CmdRec *r, bool indexed) {
             else if (vl.divisor[s]) {
                 need = ((uint64_t)base_inst + inst) * stride + 256;
                 // (#39: how often the old size fell short - the AMD battle faults stopped with this fix in test-amd-3;
-                // LARECOMP_VK_OLD_INSTANCE_COPY=1 brings the old size back, for that A/B)
+                // CEUS_VK_OLD_INSTANCE_COPY=1 brings the old size back, for that A/B)
                 static int old_copy = -1;
-                if (old_copy < 0) old_copy = ENV("LARECOMP_VK_OLD_INSTANCE_COPY") && atoi(ENV("LARECOMP_VK_OLD_INSTANCE_COPY"));
+                if (old_copy < 0) old_copy = ENV("CEUS_VK_OLD_INSTANCE_COPY") && atoi(ENV("CEUS_VK_OLD_INSTANCE_COPY"));
                 uint64_t old = ((uint64_t)base_inst + inst + vl.divisor[s] - 1) / vl.divisor[s] * stride + 256;
                 uint64_t reads = ((uint64_t)base_inst + (inst ? inst - 1 : 0) / vl.divisor[s] + 1) * stride;
                 if (old < reads) {
@@ -7580,7 +8112,7 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
     for (int s = 0; s < st.nstream && s < 16; s++)
         if (st.vbuf[s].addr) LOG(" %d:%llx+%llx/%u", s, (unsigned long long)st.vbuf[s].addr, (unsigned long long)st.vbuf[s].size, st.stream[s][0]);
     LOG("\n");
-    if (ENV("LARECOMP_DEBUG_DATA")) {  // vertex streams 0-1 and fragment cbufs: the first floats
+    if (ENV("CEUS_DEBUG_DATA")) {  // vertex streams 0-1 and fragment cbufs: the first floats
         for (int s = 0; s < 2; s++) {
             if (!st.vbuf[s].addr) continue;
             const float *v = (const float *)(uintptr_t)st.vbuf[s].addr;
@@ -7613,8 +8145,19 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
         NvnTexture *t = shader_texture_object(1, &pr->fi->tex[i]);
         const TexBackend *b = t ? (const TexBackend *)t->backend : NULL;
         if (!t) { LOG("[draw]   tex%d: none\n", i); continue; }
-        LOG("[draw]   tex%d: %p %ux%u f%#x lv %u -> %ux%u scale %.4f %.4f%s\n", i, (void *)t, t->width, t->height, t->format,
+        LOG("[draw]   tex%d: %p %ux%u f%#x lv %u -> %ux%u scale %.4f %.4f%s", i, (void *)t, t->width, t->height, t->format,
             b ? b->levels : 0, b ? b->width : 0, b ? b->height : 0, b ? b->sx : 0, b ? b->sy : 0, b && b->scalable ? " scalable" : "");
+        {   // (the component swizzle: the texture's and its pool entry's view - 0 zero, 1 one, 2..5 r g b a)
+            int slot = ((int)pr->fi->tex[i].handle_offset - 0x20) / 8;
+            uint64_t h = (slot >= 0 && slot < 32) ? st.tex[1][slot] : 0;
+            const NvnTexEntry *e = st.tpool && (h & 0xFFFFF) < (uint64_t)st.tpool->count ? &((NvnTexEntry *)st.tpool->entries)[h & 0xFFFFF] : NULL;
+            LOG(" | hash %016llx | target %u depth %u layers %u | swz %u%u%u%u", b ? (unsigned long long)b->data_hash : 0ull,
+                t->target, t->depth, b ? b->layers : 0, t->swizzle[0], t->swizzle[1], t->swizzle[2], t->swizzle[3]);
+            if (e && e->has_view)
+                LOG(" view mask %#x layers %u+%u swz %u%u%u%u fmt %#x", e->view.setmask, e->view.min_layer, e->view.num_layers, e->view.swizzle[0], e->view.swizzle[1],
+                    e->view.swizzle[2], e->view.swizzle[3], e->view.format);
+            LOG("\n");
+        }
         if (t->format == 0x1 && t->width >= 256 && t->addr) {  // (R8 atlases, e.g. a glyph cache: guest bytes vs the GPU copy)
             const uint8_t *g = (const uint8_t *)(uintptr_t)t->addr;
             uint64_t n = (uint64_t)t->width * t->height, nz = 0;
@@ -7626,10 +8169,10 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
                 (unsigned long long)nz, (unsigned long long)n, path);
             if (b) renderer_save_texture_tex((TexBackend *)b, path);
         }
-        // (LARECOMP_DEBUG_TEX: the first 64 sampled textures of 256+ pixels and the first 32 sampled render targets, once each)
+        // (CEUS_DEBUG_TEX: the first 64 sampled textures of 256+ pixels and the first 32 sampled render targets, once each)
         static NvnTexture *saved[96];
         static int nsaved, nsaved_rt, dump = -1;
-        if (dump < 0) dump = ENV("LARECOMP_DEBUG_TEX") != NULL;
+        if (dump < 0) dump = ENV("CEUS_DEBUG_TEX") != NULL;
         bool rt = b && b->scalable;
         if (dump && b && t->width >= 256 && t->height >= 64 && (rt ? nsaved_rt < 32 : nsaved < 64) &&
             !(b->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) {
@@ -7651,10 +8194,10 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
 // An indexed draw with parameters in GPU memory whose indices run past its vertex buffer (Z-A: the index count is
 // another mesh's, so the draw reads on into the next allocation - matrices, material floats - and its triangles
 // stretch across the screen as sheets and beams). Checked on the parameters as the CPU sees them (the culling
-// compute writes only the instance count) and skipped; LARECOMP_IB_GUARD=0 draws them.
+// compute writes only the instance count) and skipped; CEUS_IB_GUARD=0 draws them.
 static bool ib_overrun(CmdRec *r, const uint32_t *p, uint64_t pa) {
     static int on = -1;
-    if (on < 0) on = !ENV("LARECOMP_IB_GUARD") || atoi(ENV("LARECOMP_IB_GUARD")) != 0;
+    if (on < 0) on = !ENV("CEUS_IB_GUARD") || atoi(ENV("CEUS_IB_GUARD")) != 0;
     if (!on || !st.nattrib || !(st.attrib[0] & 0xFF)) return false;
     uint32_t s = st.attrib[0] >> 8 & 0x1F, off = st.attrib[0] >> 13;
     if (s >= (uint32_t)st.nstream || !st.vbuf[s].size || st.stream[s][1] || !st.stream[s][0]) return false;
@@ -7662,6 +8205,19 @@ static bool ib_overrun(CmdRec *r, const uint32_t *p, uint64_t pa) {
     uint64_t count = p[0], first = p[2], ib = r->x[2];
     if (!count || count > (1u << 22) || !ib || ib < GUEST_LO) return false;
     uint32_t restart = st.prim_restart ? st.restart_index : 0xFFFFFFFFu, mx = 0;
+    // (the first index is the block's, and a block holding other data gave one far past the guest memory window: this
+    // scan read unmapped memory and the render thread crashed - #122, Iris Xe, 0x78a841c5a4 against a window ending
+    // at 0x7740000000. The GPU can't read there either: skipped)
+    if (ib + first * isz < gwin_base || ib + (first + count) * isz > gwin_base + gwin_max) {
+        static int nlog;
+        if (nlog++ < 20)
+            LOG("[ibguard] frame %llu: skipped draw: indices %llx+%llu (first %u) outside guest memory %llx+%llx, args %llx\n",
+                (unsigned long long)renderer_present_count(), (unsigned long long)(ib + first * isz),
+                (unsigned long long)(count * isz), p[2], (unsigned long long)gwin_base, (unsigned long long)gwin_max,
+                (unsigned long long)pa);
+        stat_skipped_here();
+        return true;
+    }
     const uint8_t *ip = (const uint8_t *)(uintptr_t)(ib + first * isz);
     for (uint64_t i = 0; i < count; i++) {
         uint32_t v = isz == 1 ? ip[i] : isz == 2 ? ((const uint16_t *)ip)[i] : ((const uint32_t *)ip)[i];
@@ -7687,10 +8243,10 @@ static bool ib_overrun(CmdRec *r, const uint32_t *p, uint64_t pa) {
 // instance in the hundreds of thousands): a count over 4M (ib_overrun leaves those alone), or a base instance whose
 // first element already lies past a per-instance stream's buffer (the instance attributes read far beyond it).
 // Checked as the CPU sees them, as ib_overrun (the base instance is the CPU's; only the instance count is the GPU's),
-// and skipped; LARECOMP_IB_GUARD=0 draws them.
+// and skipped; CEUS_IB_GUARD=0 draws them.
 static bool ind_args_bad(const uint32_t *p, uint64_t pa, bool elements) {
     static int on = -1;
-    if (on < 0) on = !ENV("LARECOMP_IB_GUARD") || atoi(ENV("LARECOMP_IB_GUARD")) != 0;
+    if (on < 0) on = !ENV("CEUS_IB_GUARD") || atoi(ENV("CEUS_IB_GUARD")) != 0;
     if (!on) return false;
     uint32_t binst = elements ? p[4] : p[3];
     const char *why = p[0] > (1u << 22) ? "count over 4M" : NULL;
@@ -7742,7 +8298,7 @@ static void draw_indirect(CmdRec *r) {
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t *p = (const uint32_t *)(uintptr_t)(ind + (uint64_t)i * stride);
         static int nargs;
-        if (nargs < 400 && ENV("LARECOMP_LOG_INDIRECT")) {
+        if (nargs < 400 && ENV("CEUS_LOG_INDIRECT")) {
             nargs++;
             LOG("[vk] indirect %llx: %u %u %u %u %u\n", (unsigned long long)(ind + (uint64_t)i * stride), p[0], p[1], p[2], p[3],
                 elements ? p[4] : 0);
@@ -7755,8 +8311,8 @@ static void draw_indirect(CmdRec *r) {
             // The GPU fills in parts of the parameters (the instance count: Pokémon Z-A's culling compute), so the
             // draw reads them there; the CPU side covers the index range from the buffer's start (the first index
             // applies on the GPU) with one instance
-            static int gpu_args_log = -1;  // (debug) LARECOMP_LOG_GPU_ARGS=<n>: n parameter sets as the GPU sees them
-            if (gpu_args_log < 0) gpu_args_log = ENV("LARECOMP_LOG_GPU_ARGS") ? atoi(ENV("LARECOMP_LOG_GPU_ARGS")) : 0;
+            static int gpu_args_log = -1;  // (debug) CEUS_LOG_GPU_ARGS=<n>: n parameter sets as the GPU sees them
+            if (gpu_args_log < 0) gpu_args_log = ENV("CEUS_LOG_GPU_ARGS") ? atoi(ENV("CEUS_LOG_GPU_ARGS")) : 0;
             if (gpu_args_log > 0 && renderer_present_count() > 600) {
                 gpu_args_log--;
                 vk_end_pass();
@@ -7912,7 +8468,7 @@ static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
 // The scratch buffer and images are sized by the source and destination *levels* (not the regions, which follow the
 // render scale), so a changing scale doesn't regrow them; outgrown ones are destroyed once the submissions that may
 // use them are done. All of it (and depth_blit_ok's table) belongs to the translating thread: the render thread, or
-// the game's GPU thread with LARECOMP_RENDER_THREAD=0 - copy_texture runs nowhere else.
+// the game's GPU thread with CEUS_RENDER_THREAD=0 - copy_texture runs nowhere else.
 static bool depth_blit_ok(VkFormat f) {
     static VkFormat known[8];
     static bool ok[8];
@@ -8006,12 +8562,12 @@ static void copy_texture_gpu(const TexRefRec *src, const TexRefRec *dst, uint64_
 // with the texture's own row pitch. Royale Z-A's profile photo: the frame is copied into a 1920x1080 linear RGBA8
 // texture, the CPU maps that memory, crops it to 852x444 and encodes it to BC1 itself (game fn 0x700189a880,
 // blocks by 0x700189bfb0): with the copy only in the Vulkan image the CPU read zeros - a black photo, saved black
-// (#64). Rare (one copy per photo), so the wait for the GPU is fine. LARECOMP_VK_LINEAR_WRITEBACK=0: the image only.
+// (#64). Rare (one copy per photo), so the wait for the GPU is fine. CEUS_VK_LINEAR_WRITEBACK=0: the image only.
 static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t flags) {
     copy_texture_gpu(src, dst, flags);
     NvnTexture *dt = (NvnTexture *)(uintptr_t)dst->tex;
     static int on = -1;
-    if (on < 0) on = !ENV("LARECOMP_VK_LINEAR_WRITEBACK") || atoi(ENV("LARECOMP_VK_LINEAR_WRITEBACK")) != 0;
+    if (on < 0) on = !ENV("CEUS_VK_LINEAR_WRITEBACK") || atoi(ENV("CEUS_VK_LINEAR_WRITEBACK")) != 0;
     if (!on || !dt || !dt->stride || dt->addr < GUEST_LO || (dst->has_view && (dst->view.setmask & 1) && dst->view.base_level))
         return;
     const FormatInfo *fi = nvn_format_info(dt->format);
@@ -8029,7 +8585,7 @@ static void copy_texture_gpu(const TexRefRec *src, const TexRefRec *dst, uint64_
     NvnTexture *st_ = (NvnTexture *)(uintptr_t)src->tex, *dt = (NvnTexture *)(uintptr_t)dst->tex;
     if (!st_ || !dt) return;
     vk_end_pass();
-    if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each copy its own submission, waited on)
+    if (dl_on == 2) renderer_flush();  // (CEUS_VK_DEVLOST_TRACE=2: each copy its own submission, waited on)
     gp_mark(vk_cmd(), "copy texture %ux%u -> %ux%u", st_->width, st_->height, dt->width, dt->height);
     dl_note("copy texture %ux%u f%#x -> %ux%u f%#x (%p -> %p)", st_->width, st_->height, st_->format, dt->width, dt->height,
             dt->format, (void *)st_, (void *)dt);
@@ -8105,8 +8661,8 @@ static void copy_texture_gpu(const TexRefRec *src, const TexRefRec *dst, uint64_
     // scaled / converting copy: the game builds its depth pyramid this way (nearest), colour copies filter if asked
     bool depth = (sa | da) & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
     if (depth && s->format != d->format) return;
-    static int via_color = -1;  // LARECOMP_VK_DEPTH_BLIT_VIA_COLOR=1: always (tests on GPUs that can blit depth)
-    if (via_color < 0) via_color = getenv("LARECOMP_VK_DEPTH_BLIT_VIA_COLOR") ? atoi(getenv("LARECOMP_VK_DEPTH_BLIT_VIA_COLOR")) : 0;
+    static int via_color = -1;  // CEUS_VK_DEPTH_BLIT_VIA_COLOR=1: always (tests on GPUs that can blit depth)
+    if (via_color < 0) via_color = getenv("CEUS_VK_DEPTH_BLIT_VIA_COLOR") ? atoi(getenv("CEUS_VK_DEPTH_BLIT_VIA_COLOR")) : 0;
     if (depth && (sa & da & VK_IMAGE_ASPECT_DEPTH_BIT) && (via_color || !depth_blit_ok(d->format) || !depth_blit_ok(s->format))) {
         dl_note("  depth blit via colour %p lv%u (%d,%d %dx%d) -> %p lv%u (%d,%d %dx%d)", (void *)s->image, slv, sx0, sy0, sw, sh,
                 (void *)d->image, dlv, dx0, dy0, dw, dh);
@@ -8583,8 +9139,8 @@ static bool fsr2_copy(Prog *pr) {
     }
     static float react[2] = {-1, -1};
     if (react[0] < 0) {
-        react[0] = ENV("LARECOMP_FSR2_REACT_CHAR") ? (float)atof(ENV("LARECOMP_FSR2_REACT_CHAR")) : 0.8f;
-        react[1] = ENV("LARECOMP_FSR2_REACT_FOLIAGE") ? (float)atof(ENV("LARECOMP_FSR2_REACT_FOLIAGE")) : 0.2f;
+        react[0] = ENV("CEUS_FSR2_REACT_CHAR") ? (float)atof(ENV("CEUS_FSR2_REACT_CHAR")) : 0.8f;
+        react[1] = ENV("CEUS_FSR2_REACT_FOLIAGE") ? (float)atof(ENV("CEUS_FSR2_REACT_FOLIAGE")) : 0.2f;
     }
     float u[40];
     inv4(mv_vp[0], u);
@@ -8636,7 +9192,7 @@ static bool fsr2_copy(Prog *pr) {
                       .w = w, .h = h, .ow = w, .oh = h, .jx = fsr2_jx, .jy = fsr2_jy, .dt_ms = fminf(fmaxf(dt, 1), 100),
                       .near_z = m[14] > 0 ? m[14] : 0.1f, .fov_y = p11 > 0 ? 2 * atanf(1 / p11) : 1.0f, .sharpness = 0, .reset = reset};
     VkCommandBuffer sec = fsr2_cmd();
-    bool ok = vk_fsr2_record(g_vk.phys, g_vk.dev, sec, &fr);
+    bool ok = (g_settings.taa == 2 ? vk_fsr3_record : vk_fsr2_record)(g_vk.phys, g_vk.dev, sec, &fr);  // (F1: FSR 3.1 or 2)
     VK_CHECK(vkEndCommandBuffer(sec));
     if (!ok) return false;
     // (the shown image's first pass this frame is now the HUD's: a target's first pass in a frame clears it -
@@ -8648,9 +9204,9 @@ static bool fsr2_copy(Prog *pr) {
                      .extent = {w, h, 1}};
     rec_CmdCopyImage(cb, ob->image, VK_IMAGE_LAYOUT_GENERAL, db->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     vk_full_barrier(cb);
-    {   // (debug) LARECOMP_FSR2_DUMP=<frame>: its inputs and output that frame -> build/fsr2_*.png
+    {   // (debug) CEUS_FSR2_DUMP=<frame>: its inputs and output that frame -> build/fsr2_*.png
         static long at = -2;
-        if (at == -2) at = ENV("LARECOMP_FSR2_DUMP") ? atol(ENV("LARECOMP_FSR2_DUMP")) : -1;
+        if (at == -2) at = ENV("CEUS_FSR2_DUMP") ? atol(ENV("CEUS_FSR2_DUMP")) : -1;
         if (at >= 0 && f == (uint64_t)at) {
             renderer_save_texture_tex(sb, "build/fsr2_in.png");
             renderer_save_texture_tex(mvb, "build/fsr2_mv.png");
@@ -8806,7 +9362,7 @@ static void post_pass_ex(VkCommandBuffer cb, const char *fs, const VkImageView *
 // lighting draw of a frame: GTAO (shaders.c gtao.frag, after XeGTAO) from that depth into a half-size image, then a
 // depth-aware filter; when the lighting pass ends (the next begin_pass), the result - upsampled with depth weights -
 // multiplies its target: the lit image, before the sky, transparents, fog, effects and the HUD. Off by default (F1 >
-// Ambient occlusion). Test switches: LARECOMP_GTAO=<0-3> (the level), _RADIUS (metres, 1.5), _INTENSITY (the factor,
+// Ambient occlusion). Test switches: CEUS_GTAO=<0-3> (the level), _RADIUS (metres, 1.5), _INTENSITY (the factor,
 // 0.85 at 100%), _FLIPY (ndc y sign, -1), _FROM=<frame> (on from that frame: A/B in one run), _DEBUG (1 the AO alone,
 // 2 the normals, 3 distance bands).
 static struct { bool pending; NvnTexture *target; VkImageView ao, depth; uint64_t frame; float pc[32]; } gtao;
@@ -8816,24 +9372,24 @@ static float gtao_env(const char *name, float def) {
     return v ? (float)atof(v) : def;
 }
 
-// F1 > Ambient occlusion (ambient_occlusion: 0 off, 1 low, 2 medium, 3 high; LARECOMP_GTAO=<0-3> overrides it)
+// F1 > Ambient occlusion (ambient_occlusion: 0 off, 1 low, 2 medium, 3 high; CEUS_GTAO=<0-3> overrides it)
 static int gtao_level(void) {
     static int env = -2;  // (read once: it is asked on every draw, and getenv is slow on Windows)
-    if (env == -2) { const char *e = getenv("LARECOMP_GTAO"); env = e ? atoi(e) : -1; }
+    if (env == -2) { const char *e = getenv("CEUS_GTAO"); env = e ? atoi(e) : -1; }
     int l = env >= 0 ? env : g_settings.gtao;
     return l < 0 ? 0 : l > 3 ? 3 : l;
 }
 static bool gtao_on(void) { return gtao_level() > 0; }
 
 // Screen-space indirect light (SSGI: ssgi_apply below): one bounce of the game's light from what is on screen, onto the
-// lit image after the AO. F1 > Indirect light (LARECOMP_SSGI=<0-3>: off, 2 / 3 / 4 slices) and its strength
+// lit image after the AO. F1 > Indirect light (CEUS_SSGI=<0-3>: off, 2 / 3 / 4 slices) and its strength
 // (_STRENGTH, 1 = 100%: one physical bounce), _RADIUS (metres, 4),
 // _DEBUG=1 (the bounce light alone).
 static struct { VkImageView albedo; } ssgi;
 static VkImageView water_probe;  // (gtao_before_lighting: the lighting's reflection cube, for water_apply_pending)
-static int ssgi_level(void) {  // (F1 > Indirect light; LARECOMP_SSGI=<0-3> overrides it)
+static int ssgi_level(void) {  // (F1 > Indirect light; CEUS_SSGI=<0-3> overrides it)
     static int env = -2;  // (read once: asked on every draw)
-    if (env == -2) { const char *e = getenv("LARECOMP_SSGI"); env = e ? atoi(e) : -1; }
+    if (env == -2) { const char *e = getenv("CEUS_SSGI"); env = e ? atoi(e) : -1; }
     int l = env >= 0 ? env : g_settings.ssgi;
     return l < 0 ? 0 : l > 3 ? 3 : l;
 }
@@ -8872,7 +9428,7 @@ static bool gtao_is_lighting(Prog *pr) {
 static void gtao_before_lighting(Prog *pr) {
     extern uint64_t renderer_exec_frame(void);
     uint64_t frame = renderer_exec_frame();
-    if (!(gtao_on() || ssgi_on() || water_on()) || gtao.frame == frame + 1 || frame < (uint64_t)gtao_env("LARECOMP_GTAO_FROM", 0)) return;  // (_FROM: on from that frame - A/B tests)
+    if (!(gtao_on() || ssgi_on() || water_on()) || gtao.frame == frame + 1 || frame < (uint64_t)gtao_env("CEUS_GTAO_FROM", 0)) return;  // (_FROM: on from that frame - A/B tests)
     gtao.frame = frame + 1;
     NvnTexEntry *de = gtao_tex_entry(pr->fi, 1);
     const Range *cam = &st.ubuf[1][2];
@@ -8889,11 +9445,11 @@ static void gtao_before_lighting(Prog *pr) {
     memcpy(pc, c + 12 * 4, 16 * sizeof(float));  // m0..m3
     memcpy(pc + 16, c + 19 * 4, 4 * sizeof(float));  // cam
     uint32_t aw = (db->width + 1) / 2, ah = (db->height + 1) / 2;
-    pc[20] = gtao_env("LARECOMP_GTAO_RADIUS", 1.5f);
+    pc[20] = gtao_env("CEUS_GTAO_RADIUS", 1.5f);
     // F1 > Ambient occlusion strength (ambient_occlusion_strength, percent: 25-100; 100 = 0.85, the look tuned on
-    // Lumiose's streets); LARECOMP_GTAO_INTENSITY=<0-2> sets the factor itself
-    pc[21] = getenv("LARECOMP_GTAO_INTENSITY") ? gtao_env("LARECOMP_GTAO_INTENSITY", 0.85f) : 0.85f * g_settings.gtao_strength / 100.0f;
-    pc[22] = gtao_env("LARECOMP_GTAO_FLIPY", -1.0f);  // (Z-A: ndc y up - screen y down)
+    // Lumiose's streets); CEUS_GTAO_INTENSITY=<0-2> sets the factor itself
+    pc[21] = getenv("CEUS_GTAO_INTENSITY") ? gtao_env("CEUS_GTAO_INTENSITY", 0.85f) : 0.85f * g_settings.gtao_strength / 100.0f;
+    pc[22] = gtao_env("CEUS_GTAO_FLIPY", -1.0f);  // (Z-A: ndc y up - screen y down)
     pc[23] = 0;  // (one noise pattern: with no temporal accumulation, a pattern changing per frame flickered)
     pc[24] = (float)aw; pc[25] = (float)ah; pc[26] = (float)db->width; pc[27] = (float)db->height;
     pc[28] = fabsf(c[20 * 4 + 0]); pc[29] = fabsf(c[21 * 4 + 1]);  // tan(half fov) x / y
@@ -8902,7 +9458,7 @@ static void gtao_before_lighting(Prog *pr) {
         pc[28] /= fov_scale;
         pc[29] /= fov_scale;
     }
-    pc[30] = gtao_env("LARECOMP_GTAO_DEBUG", 0);
+    pc[30] = gtao_env("CEUS_GTAO_DEBUG", 0);
     pc[31] = (float)(gtao_level() + 1);  // (slices: 2 / 3 / 4, twice as many steps each)  // (1: the lit image replaced by the AO alone, to check it)
     if (pc[28] <= 0 || pc[29] <= 0) return;
     gtao.depth = dv;
@@ -8977,10 +9533,10 @@ static void ssgi_apply(TexBackend *tb) {
     memcpy(pc, gtao.pc, sizeof pc);  // (the camera: gtao_before_lighting)
     uint32_t w = (uint32_t)pc[26], h = (uint32_t)pc[27], hw = (w + 1) / 2, hh = (h + 1) / 2;
     if (!w || !h || !gtao.depth) return;
-    pc[20] = gtao_env("LARECOMP_SSGI_RADIUS", 4.0f);
-    pc[21] = getenv("LARECOMP_SSGI_STRENGTH") ? gtao_env("LARECOMP_SSGI_STRENGTH", 1.0f) : g_settings.ssgi_strength / 100.0f;
+    pc[20] = gtao_env("CEUS_SSGI_RADIUS", 4.0f);
+    pc[21] = getenv("CEUS_SSGI_STRENGTH") ? gtao_env("CEUS_SSGI_STRENGTH", 1.0f) : g_settings.ssgi_strength / 100.0f;
     pc[24] = (float)hw, pc[25] = (float)hh;
-    pc[30] = gtao_env("LARECOMP_SSGI_DEBUG", 0);
+    pc[30] = gtao_env("CEUS_SSGI_DEBUG", 0);
     pc[31] = (float)(ssgi_level() + 1);
     static const VkComponentMapping id = {0};
     VkImageView lit = vk_image_view(tb, VK_IMAGE_VIEW_TYPE_2D, tb->format, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -9005,13 +9561,13 @@ static void ssgi_apply(TexBackend *tb) {
 // blended, writing its depth, and reading the scene's depth (for its soft edges) - with no reflection of the world
 // around it. Before the frame's first such draw the depth and the lit image are copied (water_before); once the
 // game moves on to another target (begin_pass), wherever the depth changed is the water's surface, and
-// water_ssr.frag blends what it mirrors onto it (water_apply). F1 > Water reflections; LARECOMP_WATER=0 / 1 overrides
+// water_ssr.frag blends what it mirrors onto it (water_apply). F1 > Water reflections; CEUS_WATER=0 / 1 overrides
 // it, _STRENGTH (1), _DEBUG=1 (the reflection alone).
 static struct { bool pending; uint64_t frame; NvnTexture *target, *depth; TexBackend dsnap, csnap; } water;
 
 static bool water_on(void) {
     static int env = -2;
-    if (env == -2) { const char *e = getenv("LARECOMP_WATER"); env = e ? atoi(e) != 0 : -1; }
+    if (env == -2) { const char *e = getenv("CEUS_WATER"); env = e ? atoi(e) != 0 : -1; }
     return env >= 0 ? env : g_settings.water_ssr;
 }
 
@@ -9078,10 +9634,10 @@ static void water_apply_pending(void) {
     extern uint64_t renderer_exec_frame(void);
     float pc[32];
     memcpy(pc, gtao.pc, sizeof pc);
-    pc[20] = gtao_env("LARECOMP_WATER_STRENGTH", 1.0f);
+    pc[20] = gtao_env("CEUS_WATER_STRENGTH", 1.0f);
     pc[23] = (float)(renderer_exec_frame() % 36000) / 60.0f;  // (the ripples' time, in seconds)
     pc[24] = pc[26] = (float)tb->width, pc[25] = pc[27] = (float)tb->height;
-    pc[30] = gtao_env("LARECOMP_WATER_DEBUG", 0);
+    pc[30] = gtao_env("CEUS_WATER_DEBUG", 0);
     post_pc_big = pc;
     VkImageView in[4] = {dnow, dpre, cpre, probe};
     post_mips_last = true;  // (the cube: its smaller levels for the blur and the cap)
@@ -9360,7 +9916,7 @@ static void hdr_snapshot(NvnTexture *t) {
 // HDR output (F1 > Video > HDR; device.c vk_frame_end): the window's SDR image (sdr; base: its copy from before the
 // overlay, or none) -> the window's HDR image (dst, g_vk.hdr_format) through hdr.frag. Its push constants: the game
 // image's place in the window and its uv crop (vk_present_draw), paper white / 80, peak / paper white, the knee
-// (LARECOMP_HDR_KNEE, linear; 0.45), and the flags. Without the game's picture before its HUD (the start screen, no
+// (CEUS_HDR_KNEE, linear; 0.45), and the flags. Without the game's picture before its HUD (the start screen, no
 // snapshot yet) nothing is brightened: all of it at paper white.
 void vk_hdr_encode(VkCommandBuffer cb, VkImageView sdr, VkImageView base, VkImageView dst) {
     static VkPipelineLayout layout;
@@ -9414,7 +9970,7 @@ void vk_hdr_encode(VkCommandBuffer cb, VkImageView sdr, VkImageView base, VkImag
     TexBackend *sb = game ? hdr_snap_of(game) : NULL;
     VkImageView shown_v = sb ? raw_view(game) : VK_NULL_HANDLE, scene_v = shown_v ? post_view(sb) : VK_NULL_HANDLE;
     static float knee = -1;
-    if (knee < 0) knee = ENV("LARECOMP_HDR_KNEE") ? (float)atof(ENV("LARECOMP_HDR_KNEE")) : 0.45f;
+    if (knee < 0) knee = ENV("CEUS_HDR_KNEE") ? (float)atof(ENV("CEUS_HDR_KNEE")) : 0.45f;
     if (knee < 0 || knee > 0.95f) knee = 0.45f;
     float paper = (float)g_settings.hdr_paper, peak = (float)g_settings.hdr_peak;
     float pc[16];
@@ -9518,7 +10074,7 @@ void renderer_save_texture_tex(TexBackend *b, const char *path) {
 // ================================================================== executor (renderer.m exec_list)
 // Records one submitted list may run, the lists it calls included (execute_one sets it). A list that reaches itself
 // through a call (stale memory: cmdbuf.c) ran 7-14 million draws a frame, a minute each - a black screen; real frames
-// run a few hundred thousand records at most. LARECOMP_EXEC_BUDGET=<records>.
+// run a few hundred thousand records at most. CEUS_EXEC_BUDGET=<records>.
 static long exec_budget;
 static void exec_list(uint64_t handle, int depth) {
     uint64_t p = handle;
@@ -9552,7 +10108,7 @@ static void exec_list(uint64_t handle, int depth) {
             NvnProgram *p = (NvnProgram *)(uintptr_t)r->x[0];
             uint32_t m = (uint32_t)r->x[1] & 0x3F;
             if (!m) m = 0x3F;
-            if (ENV("LARECOMP_LOG_BINDPROG")) {
+            if (ENV("CEUS_LOG_BINDPROG")) {
                 static int n;
                 if (n++ < 40) LOG("[bindprog] %p stages %#x (program has %#x)\n", (void *)p, m, p ? p->stage_mask : 0);
             }
@@ -9619,7 +10175,7 @@ static void exec_list(uint64_t handle, int depth) {
             st.rt.dview = rt->dview;
             st.rt.has_dview = rt->has_dview;
             static int always = -1;
-            if (always < 0) always = ENV("LARECOMP_VK_PASS_RESTART") != NULL;
+            if (always < 0) always = ENV("CEUS_VK_PASS_RESTART") != NULL;
             if (always || memcmp(&prev, &st.rt, sizeof prev)) st.rt_dirty = true;
             break;
         }
@@ -9644,13 +10200,14 @@ static void exec_list(uint64_t handle, int depth) {
             break;
         }
         case CMD_SET_POLYGON_OFFSET: memcpy(st.poly_offset, r->f, sizeof st.poly_offset); break;
+        case CMD_SET_ALPHA_REF: st.alpha_ref = r->f[0]; break;
         case CMD_SET_DEPTH_CLAMP: st.depth_clamp = r->x[0] & 1; break;
         case CMD_SET_PRIMITIVE_RESTART: st.prim_restart = r->x[0] != 0; st.restart_index = (uint32_t)r->x[1]; break;
         case CMD_SET_COPY_STRIDES: st.copy_row_stride = r->x[0]; st.copy_image_stride = r->x[1]; break;
         case CMD_CLEAR_COLOR: {
             snap_reason = "clear-color"; snapshots_invalidate(NULL);
             int index = (int)r->x[0];
-            if (ENV("LARECOMP_LOG_CLEARS") && index < st.rt.ncolor && st.rt.color[index])
+            if (ENV("CEUS_LOG_CLEARS") && index < st.rt.ncolor && st.rt.color[index])
                 LOG("[cclear] frame %llu idx %d %ux%u f%#x mask %#x\n", (unsigned long long)renderer_present_count(), index,
                     st.rt.color[index]->width, st.rt.color[index]->height, st.rt.color[index]->format, (uint32_t)r->x[2]);
             if (ct_on() && index < st.rt.ncolor && st.rt.color[index])
@@ -9723,8 +10280,8 @@ static void exec_list(uint64_t handle, int depth) {
             // the mirror's output, to the heap right away: shaders read it there as storage (e.g. the characters'
             // shading - left for the submission's end, cutscenes drew them black and scenery vanished)
             if (xm_back_n) { vk_end_pass(); xm_copy_back(vk_cmd()); }
-            static int nlog = -1;  // (debug) LARECOMP_LOG_XFB_DATA=<n>: the first entries of n sessions' buffers, as written
-            if (nlog < 0) nlog = ENV("LARECOMP_LOG_XFB_DATA") ? atoi(ENV("LARECOMP_LOG_XFB_DATA")) : 0;
+            static int nlog = -1;  // (debug) CEUS_LOG_XFB_DATA=<n>: the first entries of n sessions' buffers, as written
+            if (nlog < 0) nlog = ENV("CEUS_LOG_XFB_DATA") ? atoi(ENV("CEUS_LOG_XFB_DATA")) : 0;
             if (nlog > 0 && renderer_present_count() > 600 && gmem_buf) {
                 nlog--;
                 vk_end_pass();
@@ -9771,7 +10328,7 @@ static void exec_list(uint64_t handle, int depth) {
             break;
         case CMD_FENCE_SYNC: {
             static int fence_flush = -1;
-            if (fence_flush < 0) fence_flush = ENV("LARECOMP_FENCE_FLUSH") ? 1 : 0;
+            if (fence_flush < 0) fence_flush = ENV("CEUS_FENCE_FLUSH") ? 1 : 0;
             if (fence_flush) renderer_flush();
             extern void nvn_sync_set_seq(uint64_t guest, uint64_t seq);
             if (r->x[1]) nvn_sync_set_seq(r->x[1], renderer_fence_seq());
@@ -9803,10 +10360,10 @@ static void exec_list(uint64_t handle, int depth) {
             if (mode == 2 && overlap_on() && prev_out && out - prev_out == 2) out[1] = prev_out[1] + atomic_load(&g_last_gpu_frame_ticks);
             if (mode == 0 || mode == 2) out[1] = pace_end_counter(prev_out, out, out[1]);
             prev_out = out;
-            {   // (test) LARECOMP_TEST_COUNTER_DELAY_MS=<ms>: stall the host after a frame's first counter - a slow CPU
+            {   // (test) CEUS_TEST_COUNTER_DELAY_MS=<ms>: stall the host after a frame's first counter - a slow CPU
                 static double delay = -1;
                 static uint64_t delayed_frame = ~0ull;
-                if (delay < 0) delay = ENV("LARECOMP_TEST_COUNTER_DELAY_MS") ? atof(ENV("LARECOMP_TEST_COUNTER_DELAY_MS")) : 0;
+                if (delay < 0) delay = ENV("CEUS_TEST_COUNTER_DELAY_MS") ? atof(ENV("CEUS_TEST_COUNTER_DELAY_MS")) : 0;
                 if (delay > 0 && vk_frame_counter() != delayed_frame) {
                     delayed_frame = vk_frame_counter();
                     SDL_DelayPrecise((Uint64)(delay * 1e6));
@@ -9842,21 +10399,21 @@ static void exec_list(uint64_t handle, int depth) {
 
 // submit: end the submission after this list (else it goes on into the next list's)
 static void execute_one(uint64_t handle, bool submit) {
-    extern void plat_sample_focus(void);  // (runtime/platform.h: LARECOMP_SAMPLE_EXEC samples this thread)
+    extern void plat_sample_focus(void);  // (runtime/platform.h: CEUS_SAMPLE_EXEC samples this thread)
     plat_sample_focus();
     exec_gen++;
     uint64_t t0 = SDL_GetTicksNS();
     static long budget;
-    if (!budget) budget = ENV("LARECOMP_EXEC_BUDGET") ? atol(ENV("LARECOMP_EXEC_BUDGET")) : 4000000;
+    if (!budget) budget = ENV("CEUS_EXEC_BUDGET") ? atol(ENV("CEUS_EXEC_BUDGET")) : 4000000;
     exec_budget = budget;
     exec_list(handle, 0);
     uint64_t dt = SDL_GetTicksNS() - t0;
     cum_exec += dt;
     if (prof) prof_exec += dt;
     static int sync_submit = -1;
-    if (sync_submit < 0) sync_submit = ENV("LARECOMP_SYNC_SUBMIT") ? 1 : 0;
+    if (sync_submit < 0) sync_submit = ENV("CEUS_SYNC_SUBMIT") ? 1 : 0;
     static long batch_draws = -1;
-    if (batch_draws < 0) batch_draws = ENV("LARECOMP_VK_BATCH_DRAWS") ? atol(ENV("LARECOMP_VK_BATCH_DRAWS")) : 400;
+    if (batch_draws < 0) batch_draws = ENV("CEUS_VK_BATCH_DRAWS") ? atol(ENV("CEUS_VK_BATCH_DRAWS")) : 400;
     if (sync_submit) renderer_flush();
     else if (submit || list_fenced || cum_draws - submit_draws >= (uint64_t)batch_draws) renderer_submit();
     else if (xm_back_n) { vk_end_pass(); xm_copy_back(vk_cmd()); }  // (as a submission's end does: a later list may read it)
@@ -9869,11 +10426,11 @@ void backend_execute(uint64_t handle) { execute_one(handle, true); }
 // to the GPU in a few submissions instead of one each. ~80 submissions a frame cost ~20 % of the render thread
 // (vkQueueSubmit, a new command buffer and its state, the vertex cache's write-tracking query, a ring slot each).
 // A submission still ends after a list with a fence in it (a waiter on another thread must not find it pending, as
-// before), after LARECOMP_VK_BATCH_DRAWS draws (default 400: the GPU starts on the frame while the rest is
-// translated), and with the call. LARECOMP_VK_SUBMIT_EACH=1: one submission per list, as before.
+// before), after CEUS_VK_BATCH_DRAWS draws (default 400: the GPU starts on the frame while the rest is
+// translated), and with the call. CEUS_VK_SUBMIT_EACH=1: one submission per list, as before.
 void backend_execute_batch(const uint64_t *handles, int n) {
     static int each = -1;
-    if (each < 0) each = ENV("LARECOMP_VK_SUBMIT_EACH") != NULL;
+    if (each < 0) each = ENV("CEUS_VK_SUBMIT_EACH") != NULL;
     for (int i = 0; i < n; i++) execute_one(handles[i], each || i == n - 1);
 }
 

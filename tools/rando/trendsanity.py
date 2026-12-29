@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Trendsanity (LAS Recomp addition on top of LAS-Randomizer): each prize spot on the Trendy Game floor is one check.
+"""Trendsanity (Ceus addition on top of LAS-Randomizer): each prize spot on the Trendy Game floor is one check.
 
 The crane floor has five prize spots (CranePrize place type 1 = the lower row, index 0-2 left to right; type 2 = the
 two raised boxes, index 0-1; type 0 = the silver rupee, left as it is). Each spot holds its check from the start;

@@ -3,7 +3,7 @@
 # tools/stairs_test.sh <seed> [level ...]. One hidden, muted game run per level; in it each case is a warp into the
 # trigger's room (its own start - a side-view passage's is at its ladder top), then either the stick held up (a
 # ladder up out of a side-view passage: put at its foot, then climbing) or Link put next to the trigger and walked
-# into it (LARECOMP_PLACE: stairs in a room from each side, side-view exits at floor level from either side). PASS:
+# into it (CEUS_PLACE: stairs in a room from each side, side-view exits at floor level from either side). PASS:
 # Link was in the target room at some point of the case. Cases: tools/rando/stairs_cases.py.
 # Results: build/stairs_<seed>.txt (PASS / FAIL per case) + the run logs build/run_shot_stairs_<seed>_<level>.log.
 SEED=$1; shift
@@ -39,10 +39,10 @@ for lv in $levels; do
     IFS='|' read -r warp input place flags n <<< "$plan"
     if [ -z "$STAIRS_NO_RUN" ]; then  # (STAIRS_NO_RUN=1: only read the last run's logs again)
     tools/fresh_save.sh "$job" >/dev/null 2>&1
-    LARECOMP_HIDDEN=1 LARECOMP_NO_AUDIO=1 LARECOMP_NO_MOVIE_AUDIO=1 LARECOMP_CHEATS=hearts LARECOMP_RANDO_SEED=$SEED \
-    LARECOMP_SAVE_DIR="build/$job" LARECOMP_WINDOW=640x360 SHOT_ID="$job" LARECOMP_LOG_LINK=10 \
-    LARECOMP_INPUT="400:A:6,520:A:6,900:ZL:8,900:ZR:8,1300:A:6,1600:A:6,1900:A:6,2200:A:6$input" \
-    LARECOMP_WARP_AT="$warp" LARECOMP_PLACE="$place" LARECOMP_SET_FLAGS="$flags" \
+    CEUS_HIDDEN=1 CEUS_NO_AUDIO=1 CEUS_NO_MOVIE_AUDIO=1 CEUS_CHEATS=hearts CEUS_RANDO_SEED=$SEED \
+    CEUS_SAVE_DIR="build/$job" CEUS_WINDOW=640x360 SHOT_ID="$job" CEUS_LOG_LINK=10 \
+    CEUS_INPUT="400:A:6,520:A:6,900:ZL:8,900:ZR:8,1300:A:6,1600:A:6,1900:A:6,2200:A:6$input" \
+    CEUS_WARP_AT="$warp" CEUS_PLACE="$place" CEUS_SET_FLAGS="$flags" \
     tools/shot.sh $((2700 + n * P)) $((120 + (2700 + n * P) / 30)) </dev/null 2>/dev/null
     fi
     # Link's positions during each case: in the target room's box at some point?

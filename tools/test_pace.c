@@ -13,6 +13,7 @@
 #include "../runtime/nvn/pace.h"
 
 // ---- what pace.c reads
+int g_game_is_la = 1;  // legacy adaptive controller
 #define VSYNC_NS 16666667ull
 static uint64_t t_ns = 1000000000ull, cpu_ns, gpu_total_ns;
 __thread uint64_t g_blocked_ns, g_rq_wait_ns, g_rq_lock_ns, g_submit_ns, g_gpu_wait_ns, g_present_ns, g_hooks_ns;

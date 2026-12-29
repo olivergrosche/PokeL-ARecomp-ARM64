@@ -1,13 +1,13 @@
 // Chaos dungeon room shuffle: matching letters on the dungeon map (user 2026-10-08). Every doorway pair that leads
 // somewhere else (rando/<seed>/door_jumps.tsv rows with a target, runtime/hle/doorjump.c) gets a letter, A-A, B-B...
 // drawn at both doorways. A pair shows once Link has walked through either end, or all of them with the dungeon's
-// Map (Randomizer tab: off / as explored / as explored + all with the Map; larecomp.ini chaos_letters).
+// Map (Randomizer tab: off / as explored / as explored + all with the Map; ceus.ini chaos_letters).
 //
 // Placement: the dungeon map page (main+0xe78740 runs once per frame while it's shown; tools/patches.py
 // DGN_MAP_SITE) holds its layout panes at page+0x8 -> +0x10: N_Map_00 (+0x70: zoom / scroll), N_MapPosition_00
 // (+0x7a8: the dungeon's offset - Face Shrine -16, Tail Cave +48). The room grid P_Grid_00 is 652 x 518 layout
 // units, 8 x 8 cells of 81.5 x 64.75 (1280 x 720 layout, origin at the centre, y up); found 2026-10-09 with
-// LARECOMP_PANE_SCAN. Zoom and scroll live in N_MapOrigin_00 (page+0x8 -> +0x10 -> +0xf0 -> +0x6a8: translate
+// CEUS_PANE_SCAN. Zoom and scroll live in N_MapOrigin_00 (page+0x8 -> +0x10 -> +0xf0 -> +0x6a8: translate
 // +0x30/+0x34, scale +0x48; 1 at rest, 2 zoomed), found by scanning before/after a right-stick zoom.
 #include "../game_addresses.h"
 #include <math.h>
@@ -70,7 +70,7 @@ extern "C" bool chaos_dgnmap_shown(void) {
     return g_dm_frame && !g_dm_closing && renderer_present_count() - g_dm_frame <= 2;
 }
 
-extern "C" uint64_t chaos_dgnmap_obj(void) { return g_dm_obj; }  // (LARECOMP_PANE_SCAN)
+extern "C" uint64_t chaos_dgnmap_obj(void) { return g_dm_obj; }  // (CEUS_PANE_SCAN)
 
 static const char *current_level(void) {
     uint64_t ps = LD64(GA(PLAYER_STATUS_PTR));

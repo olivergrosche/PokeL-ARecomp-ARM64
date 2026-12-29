@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shopsanity (LAS Recomp addition on top of LAS-Randomizer): the six goods of the Mabe Village Tool Shop are checks.
+"""Shopsanity (Ceus addition on top of LAS-Randomizer): the six goods of the Mabe Village Tool Shop are checks.
 
 The shop's six slots (ShopItem.gsheet, left to right): shield, 3 hearts, deluxe shovel, bombs, chamber stone, piece
 of heart. One check per slot and no restocking: once bought or stolen, the slot shows a SOLD OUT plate for good.

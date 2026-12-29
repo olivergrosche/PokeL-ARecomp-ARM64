@@ -6,7 +6,7 @@
   tools/perf_sweep.py report   per-room table -> build/sweep/report.txt (rooms under 58 fps or with long frames)
 
 Each room gets STEP frames: the first SETTLE frames (load, fade) are ignored, the rest are averaged from the
-LARECOMP_FPS_INTERVAL=0.5 "[metal]" lines (fps, max frame ms, gpu ms, passes, fbcopy).
+CEUS_FPS_INTERVAL=0.5 "[metal]" lines (fps, max frame ms, gpu ms, passes, fbcopy).
 """
 import json
 import os
@@ -43,13 +43,13 @@ def run():
         warps = ','.join(f'{FIRST + i * STEP}:{lv}:{loc}' for i, (lv, loc) in enumerate(chunk))
         subprocess.run([os.path.join(ROOT, 'tools', 'fresh_save.sh'), 'testsave_sweep'], cwd=ROOT,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        env = dict(os.environ, LARECOMP_SAVE_DIR='build/testsave_sweep', LARECOMP_INPUT=TITLE_INPUT,
-                   LARECOMP_WARP_AT=warps, LARECOMP_FPS_INTERVAL='0.5', LARECOMP_WINDOW='1280x720',
-                   LARECOMP_NO_LAUNCHER='1')  # (never the start screen: runtime/main.c)
+        env = dict(os.environ, CEUS_SAVE_DIR='build/testsave_sweep', CEUS_INPUT=TITLE_INPUT,
+                   CEUS_WARP_AT=warps, CEUS_FPS_INTERVAL='0.5', CEUS_WINDOW='1280x720',
+                   CEUS_NO_LAUNCHER='1')  # (never the start screen: runtime/main.c)
         end = FIRST + len(chunk) * STEP + 60
         crashed_at = None
         with open(log, 'w') as f:
-            p = subprocess.Popen([os.path.join(ROOT, 'build', 'lasrecomp'), 'extracted'], cwd=ROOT, env=env,
+            p = subprocess.Popen([os.path.join(ROOT, 'build', 'ceus'), 'extracted'], cwd=ROOT, env=env,
                                  stdout=f, stderr=subprocess.STDOUT)
             t0 = time.time()
             while p.poll() is None and time.time() - t0 < end / 60 * 1.6 + 120:

@@ -28,8 +28,8 @@
 // the main thread wake, end its frame and kick off the next one, and the late finish then wipes the new J (count 1:
 // only W's reference left). So the kick-off (tools/patches.py FRAME_JOB_KICKOFF_SITES) now waits for the last run's
 // finish - done set and J still live means it is due - before it rebuilds J, the order the game relies on.
-// LARECOMP_DEBUG_FRAMEJOB_LATE_FINISH=<ms> delays every frame job's finish to force that race;
-// LARECOMP_FRAMEJOB_NO_WAIT=1 turns the wait off (to see the hang come back).
+// CEUS_DEBUG_FRAMEJOB_LATE_FINISH=<ms> delays every frame job's finish to force that race;
+// CEUS_FRAMEJOB_NO_WAIT=1 turns the wait off (to see the hang come back).
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -75,7 +75,7 @@ static bool frame_job(uint64_t job) {
 void rt_frame_job_kickoff(uint64_t owner) {
     static int off = -1;
     if (off < 0) {
-        const char *e = getenv("LARECOMP_FRAMEJOB_NO_WAIT");
+        const char *e = getenv("CEUS_FRAMEJOB_NO_WAIT");
         off = e && *e && *e != '0';
     }
     uint64_t job = owner + 0xc8;
@@ -99,7 +99,7 @@ void rt_frame_job_kickoff(uint64_t owner) {
 void rt_frame_job_finish(uint64_t job) {
     static long ms = -1;
     if (ms < 0) {
-        const char *e = getenv("LARECOMP_DEBUG_FRAMEJOB_LATE_FINISH");
+        const char *e = getenv("CEUS_DEBUG_FRAMEJOB_LATE_FINISH");
         ms = e ? atol(e) : 0;
     }
     if (ms <= 0 || rd64(job) != GA(DELEGATE_JOB_VTABLE_LIVE) || !frame_job(job)) return;
@@ -114,11 +114,11 @@ void rt_frame_job_finish(uint64_t job) {
 // forever, and the main thread waited for that loader's load forever (thread dump: main in its task-queue wait, the
 // loader on O+0x38, O+0x10 already set). Here, just before the notify: while O's mutex is still held (by the caller,
 // which keeps it from before its post until its wait has begun), take it and let it go first - the notify then always
-// finds the caller waiting. Uncontended (the usual case) nothing changes. LARECOMP_OWNER_CALL_NO_WAIT=1 turns it off.
+// finds the caller waiting. Uncontended (the usual case) nothing changes. CEUS_OWNER_CALL_NO_WAIT=1 turns it off.
 void rt_owner_call_notify(Cpu *c, uint64_t obj) {
     static int off = -1;
     if (off < 0) {
-        const char *e = getenv("LARECOMP_OWNER_CALL_NO_WAIT");
+        const char *e = getenv("CEUS_OWNER_CALL_NO_WAIT");
         off = e && *e && *e != '0';
     }
     if (off || !obj || !rd32(obj + 0x30)) return;  // (O's lock word: 0 = the caller is already waiting)

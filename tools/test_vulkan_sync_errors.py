@@ -14,7 +14,7 @@ def read(path):
     return subprocess.check_output(['git', 'show', f'{args.ref}:{path}'], cwd=root, text=True) if args.ref else (root/path).read_text()
 source = read('runtime/nvn/vulkan/exec.c')
 header = read('runtime/nvn/vulkan/vk.h')
-query = source[source.index('uint64_t vk_completed_seq(void) {'):source.index('// (LARECOMP_VK_PROF) waits')]
+query = source[source.index('uint64_t vk_completed_seq(void) {'):source.index('// (CEUS_VK_PROF) waits')]
 wait = source[source.index('void vk_wait_seq(uint64_t seq) {'):source.index('uint64_t vk_pending_seq(void)')]
 start = header.index('#define VK_CHECK(x)')
 check = header[start:header.index('\n\n', start)]

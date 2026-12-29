@@ -185,7 +185,7 @@ def main():
     stage('Preparing', 0.01)
     with open(settings_file) as f:
         user = json.load(f)
-    settings = default_settings(str(user.get('seed', 'LARecomp')))
+    settings = default_settings(str(user.get('seed', 'Ceus')))
     for k, v in user.items():
         if k == 'exclude':
             settings['excluded-locations'].update(v)
@@ -294,7 +294,7 @@ def main():
         from RandomizerCore.Randomizers import item_get as _tri_get
         _tri_get.TRIFORCE_NEEDED = tri_needed
 
-    # ---- LAS Recomp entrance randomizer: dungeon entrances are LAS's own 'shuffle-dungeons' (its own lever in the
+    # ---- Ceus entrance randomizer: dungeon entrances are LAS's own 'shuffle-dungeons' (its own lever in the
     # menu); tier 2 = single-entrance interiors and connector caves, with or without the dungeons (tier 1 = the old
     # "dungeons only" level: turns shuffle-dungeons on; tier 3 was "+ connector caves" on its own: same as 2 now)
     tier = settings['entrance-tier'] = min(int(settings.get('entrance-tier', 0)), 2)
@@ -386,8 +386,8 @@ def main():
         if layouts is None:
             raise RuntimeError('no dungeon room layout for this seed')
         room_plan = (layouts, jumps)
-        if os.environ.get('LARECOMP_PLAN_ONLY'):  # (test: layouts + room logic only; =<names>: print those conditions)
-            for k in os.environ['LARECOMP_PLAN_ONLY'].split(','):
+        if os.environ.get('CEUS_PLAN_ONLY'):  # (test: layouts + room logic only; =<names>: print those conditions)
+            for k in os.environ['CEUS_PLAN_ONLY'].split(','):
                 if k in logic_defs:
                     print(k, '=', logic_defs[k].get('condition-basic'), flush=True)
             sys.exit(0)
@@ -466,10 +466,10 @@ def main():
         print('SHUFFLE ERROR', errors, file=sys.stderr)
         sys.exit(1)
     print('placements ready', flush=True)
-    if os.environ.get('LARECOMP_TEST_SWAP'):  # (test: <location>=<item>,...: that item swapped into that location)
+    if os.environ.get('CEUS_TEST_SWAP'):  # (test: <location>=<item>,...: that item swapped into that location)
         pl = result['placements']
         done = set()
-        for kv in os.environ['LARECOMP_TEST_SWAP'].split(','):
+        for kv in os.environ['CEUS_TEST_SWAP'].split(','):
             loc, item = kv.split('=', 1)
             done.add(loc)
             src = next(k for k, v in pl.items() if v == item and k not in done and k not in ('settings', 'indexes'))
@@ -530,7 +530,7 @@ def main():
     if missing:
         print('SHUFFLE ERROR unbeatable seed', missing, file=sys.stderr)
         sys.exit(3)
-    if os.environ.get('LARECOMP_CHECK_ONLY'):  # (test: tools/rando/seed_sweep.py - placements + logic, no game files)
+    if os.environ.get('CEUS_CHECK_ONLY'):  # (test: tools/rando/seed_sweep.py - placements + logic, no game files)
         with open(os.path.join(out_dir, 'placements.json'), 'w') as f:
             json.dump({'placements': {k: v for k, v in pl.items() if isinstance(v, str)},
                        'access': {k: 1 for k, v in settings.items() if v is True}}, f)

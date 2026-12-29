@@ -14,6 +14,9 @@
 
 Settings g_settings = {.res_mode = RES_DYNAMIC};
 bool g_gpu_integrated = true;
+int g_game_is_la;
+bool g_za_frame_hook;
+bool am_handheld(void) { return false; }
 void pace_hitch(const char *why) { (void)why; }  // (output_scale.c's render scale changes: nvn/pace.c)
 void pace_settings_changed(const char *what) { (void)what; }  // (output_scale.c's setting watch: nvn/pace.c)
 
@@ -100,15 +103,17 @@ static Result run(const Case *c) {
             double busy = gw / fmax(p, 16.667), target = busy < 0.6 ? c->clock_slow : busy > 0.8 ? 1.0 : clk;
             clk += (target - clk) * fmin(1.0, p / 1000.0);
         }
-        if (p < 16.667) p = 16.667;
+        p = fmax(p, g_game_is_la ? 16.667 : 33.334);
         if (c->resize_at > 0 && now > c->resize_at - 3 && now <= c->resize_at) p_before = fmax(p_before, p);
         if (resized && now < c->resize_at + 5 && p > p_before + 1) slow_after++;
         g_prev = g, w_prev = w;
         now += p / 1000;
         if (now > c->secs - 10) frames_end++, t_end += p / 1000;
     }
-    Result r = {f, frames_end / t_end, last_hold, changes, hold_changes, f_min, f_max, hold_t, settled, back30, f_after,
-                changes_after, slow_after, downs_after};
+    Result r = {.f_end = f, .fps_end = frames_end / t_end, .hold_end = last_hold,
+                .changes_last60 = changes, .hold_changes = hold_changes, .changes_settled = settled,
+                .back30_t = back30, .f_min_last60 = f_min, .f_max_last60 = f_max, .hold_t = hold_t,
+                .f_after = f_after, .changes_after = changes_after, .slow_after = slow_after, .downs_after = downs_after};
     printf("\n  end: factor %.2f, %.1f fps over the last 10 s (holding %.0f), %d change%s in the last 60 s (%.2f-%.2f), %d after 20 s\n",
            r.f_end, r.fps_end, r.hold_end, changes, changes == 1 ? "" : "s", f_min, f_max, settled);
     if (c->resize_at > 0)
@@ -186,13 +191,25 @@ int main(int argc, char **argv) {
         // 4K fullscreen at the floor (case 0) to a 1440-line window: the factor goes up to the same render height at
         // once (before: it stayed at 0.33 there for the raise wait, 720 lines of a 1440 window)
         {"4K at the floor to a 1440-line window at 90 s (fifo)", 4.1, 48.8, 0.9, 1, 0, 180, 0, 0, 0, 0, 0, 2160, 0, 90, 1440},
+        {"Ceus, 22 ms at native size (fifo)", 4, 17, 1, 1, 0, 120},
+        {"Ceus, 22 ms at native size (mailbox)", 4, 17, 1, 0, 0, 120},
+        {"Ceus, overload then recovery (fifo)", 4, 17, 1, 1, 0, 240, 0, 40, 2.5, 100},
     };
     int n = sizeof cases / sizeof *cases;
     if (argc < 2) { printf("%d\n", n); return 0; }
     int i = atoi(argv[1]);
+    g_game_is_la = i < 23;  // legacy controller cases use one vsync per frame
+    g_za_frame_hook = !g_game_is_la;
     Result r = run(&cases[i]);
     // (the floor is 1/3 since the game's scaler is off: the cases that held 30 at 0.50 reach 60 under it)
     switch (i) {
+    case 23: case 24:
+        check(near30(r.fps_end) && r.f_end > 0.999 && r.changes_last60 == 0, "Ceus: no 60 FPS probes at native size");
+        break;
+    case 25:
+        check(near30(r.fps_end) && r.f_end > 0.999 && r.changes_settled >= 2 && r.changes_last60 == 0,
+              "Ceus: lower resolution under load and recover");
+        break;
     // (the floor: 1/3 at 4K, 0.50 in a 1080p window - 540 lines)
     case 0: check(r.f_end >= 0.35 && r.fps_end > 58 && r.changes_last60 == 0, "4K bilinear: 60 under 0.50"); break;
     case 1: check(r.fps_end > 28 && r.changes_last60 <= 2, "4K FSR: 30 fps at the floor"); break;

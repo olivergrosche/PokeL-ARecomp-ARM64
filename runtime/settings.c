@@ -11,14 +11,14 @@
 
 #define SETTINGS_FILE settings_file()
 
-// LARECOMP_SETTINGS=<path>: another settings file (test runs never touch the player's larecomp.ini)
+// CEUS_SETTINGS=<path>: another settings file (test runs never touch the player's ceus.ini)
 static const char *settings_file(void) {
-    const char *e = getenv("LARECOMP_SETTINGS");
-    return e && *e ? e : "larecomp.ini";
+    const char *e = getenv("CEUS_SETTINGS");
+    return e && *e ? e : "ceus.ini";
 }
 
 const char *const g_enemy_colour_modes[N_ENEMY_COLOUR_MODES] = {"Off", "Random per seed", "Random every load"};
-static const char *const k_enemy_colour_keys[N_ENEMY_COLOUR_MODES] = {"off", "seed", "load"};  // (larecomp.ini)
+static const char *const k_enemy_colour_keys[N_ENEMY_COLOUR_MODES] = {"off", "seed", "load"};  // (ceus.ini)
 const char *const g_draw_distances[N_DRAW_DISTANCES] = {"Standard (1x)", "High (2.5x)", "Ultra (4x)"};
 static const char *const k_draw_distance_keys[N_DRAW_DISTANCES] = {"standard", "high", "ultra"};
 const char *const g_screen_filters[N_SCREEN_FILTERS] = {"Off", "Game Boy", "Game Boy Color", "Grayscale", "Hisui Vibrant", "Hisui Cinematic"};
@@ -36,13 +36,21 @@ bool gpu_feature_on(int feature, const char *env) {
     // own memory, Focus Blast on an RX 9060 XT every time: #63; #92) came from a run that prepared them, and the same
     // player's runs without them, a long one too, never faulted. (The pipelines are then built as the game first uses
     // them: a short hitch the first time an effect shows.)
-    return !(g_gpu_vendor == 0x1002 && (feature == GPU_ROBUST2 || feature == GPU_SHADER_PREP));
+    //
+    // Robust access 2 stays off only with AMD's own Windows driver (that RX 9070 XT). On Linux the driver is Mesa's RADV,
+    // which needs it: without it a draw with an empty buffer or descriptor makes RADV read address 0 - an RX 6900 XT on
+    // Mesa 26.3 crashed in vkCmdDraw on the first frames (issue #37; the invisible game of #39 on a Steam Machine is
+    // likely the same). F1 > Compatibility or CEUS_VK_ROBUST2=0/1 still decides.
+#ifdef _WIN32
+    if (g_gpu_vendor == 0x1002 && feature == GPU_ROBUST2) return false;
+#endif
+    return !(g_gpu_vendor == 0x1002 && feature == GPU_SHADER_PREP);
 }
 
 Settings g_settings = {
     .aspect = ASPECT_UNLOCKED,
     .fullscreen = false,
-    .volume = 1.0f,
+    .volume = 3.0f,  // (300%: the game's mix comes out ~20-30 dB low, issue #17 - audio.c gain_limit_s16)
     .reverb = true,
     .movie_audio = true,
     .rumble = true,
@@ -50,8 +58,8 @@ Settings g_settings = {
     .controller_light = true,
     .menu_confirm = MENU_CONFIRM_CONTROLLER,
     .show_fps = false,
-    .fps60_lock = true,  // ("Drop to 30 fps when needed" off unless the player turns it on)
-    .vsync = 0,          // 0: Off (Mailbox / Low latency), 1: On (FIFO / 60 Hz), 2: Off (Immediate / Uncapped)
+    .discord = true,
+    .vsync = 0,          // 0: Mailbox, 1: FIFO, 2: Immediate
     .framegen = false,
     .hud_decoupling = true,
     .tex_hd = true,
@@ -155,7 +163,7 @@ static const char *res_name(int m) {
 const char *settings_res_name(int m) { return res_name(m); }  // ("1.5x", "75%", "match"...: the ini's words)
 
 void settings_resolve_defaults(bool integrated) {
-    const char *e = getenv("LARECOMP_INTEGRATED");
+    const char *e = getenv("CEUS_INTEGRATED");
     if (e && *e) integrated = atoi(e) != 0;
     g_gpu_integrated = integrated;
     g_default_upscaler = integrated ? UPSCALE_BILINEAR : UPSCALE_SHARP;
@@ -169,13 +177,8 @@ void settings_resolve_defaults(bool integrated) {
 }
 
 // ---- recommended video settings (settings.h VideoRec)
-// Players with a modest PC started at the release's 1.5x and 60 fps and got a slow 30 fps game. The profile comes from
-// the GPU first (integrated or dedicated, video memory, the model number in its name), then the CPU's threads (the game
-// code's speed is what 60 fps needs) and the RAM (the game takes 6-8 GB) can only lower it. Light: 75% of the display,
-// 30 fps, plain texture filtering; Medium: 1x (the Switch's 1080p), 30 fps; High: 1x, 60 fps; Ultra: 1.5x, 60 fps.
-// 60 fps is recommended as "60 fps (always)": the experimental mode that falls back to 30 by itself stays the player's
-// own choice (F1), not a recommendation.
-// LARECOMP_VIDEO_PROFILE=light/medium/high/ultra: that profile (tests).
+// Choose resolution and texture filtering from the GPU, then lower the profile for limited CPU or RAM.
+// CEUS_VIDEO_PROFILE=light/medium/high/ultra: that profile (tests).
 VideoRec g_video_rec;
 
 const char *video_profile_name(int profile, bool pt) {
@@ -200,7 +203,7 @@ static int gpu_profile(unsigned vendor, bool integrated, uint64_t vram, const ch
         if ((m = model_after(name, "RTX "))) {
             int gen = m / 100, tier = m % 100;  // 2060 -> 20, 60; 3060 -> 30, 60
             if (gen >= 30 && tier >= 70 && gb >= 10) return VPROF_ULTRA;  // (RTX 3080 / 4070 / 5070 and up)
-            if (gen >= 20 && tier >= 60 && gb >= 6) return VPROF_HIGH;   // (RTX 2060, 2070, 3060, 4060: 60 fps at 1x)
+            if (gen >= 20 && tier >= 60 && gb >= 6) return VPROF_HIGH;
             return VPROF_MEDIUM;  // (RTX 3050, xx50, 4 GB cards)
         }
         if (model_after(name, "GTX ")) return VPROF_MEDIUM;  // (GTX 10 / 16)
@@ -223,10 +226,10 @@ void settings_video_recommend(unsigned vendor, bool integrated, uint64_t vram, c
     settings_load();
     int threads = SDL_GetNumLogicalCPUCores(), ram_gb = (SDL_GetSystemRAM() + 512) / 1024;
     int p = gpu_profile(vendor, integrated, vram, gpu_name ? gpu_name : "");
-    if (threads < 8 && p > VPROF_MEDIUM) p = VPROF_MEDIUM;  // (60 fps needs the game code's speed)
+    if (threads < 8 && p > VPROF_MEDIUM) p = VPROF_MEDIUM;
     if (threads < 6 || ram_gb < 12) p = VPROF_LIGHT;
     else if (ram_gb < 16 && p > VPROF_HIGH) p = VPROF_HIGH;
-    const char *e = getenv("LARECOMP_VIDEO_PROFILE");
+    const char *e = getenv("CEUS_VIDEO_PROFILE");
     if (e && *e)
         for (int i = 0; i < VPROF_N; i++)
             if (!strcasecmp(e, video_profile_name(i, false))) p = i;
@@ -235,16 +238,13 @@ void settings_video_recommend(unsigned vendor, bool integrated, uint64_t vram, c
     // (Light: 720p, the Switch's handheld image - a fixed size, where 75% of the display was 810 lines on a 1080p screen
     // and 1080 on a 1440p one)
     r->res_mode = p == VPROF_LIGHT ? RES_720 : p == VPROF_ULTRA ? RES_X15 : 1;
-    // 30 fps whatever the PC: at 60, Pokémon Legends: Arceus's frame-counting systems run twice as fast (thrown food
-    // vanishes before wild Pokémon eat it, #9; fast menus and dialogue) - 60 stays the player's own, experimental choice
-    r->fps60 = false;
     r->aniso16 = p != VPROF_LIGHT;
     snprintf(r->gpu, sizeof r->gpu, "%s", gpu_name ? gpu_name : "");
     r->known = true;
-    LOG("[settings] recommended video: %s (%s, %llu GB video memory, %d threads, %d GB RAM): resolution %s, %s fps%s\n",
+    LOG("[settings] recommended video: %s (%s, %llu GB video memory, %d threads, %d GB RAM): resolution %s, 30 fps%s\n",
         video_profile_name(p, false), r->gpu, (unsigned long long)((vram + (512ull << 20)) >> 30), threads, ram_gb,
-        res_name(r->res_mode), r->fps60 ? "60" : "30", g_settings.video_rec == VREC_AUTO ? " - applied (first start)" :
-        g_settings.video_rec == VREC_ASK ? " - offered on the start screen" : "");
+        res_name(r->res_mode), g_settings.video_rec == VREC_AUTO ? " - applied (first start)" :
+        g_settings.video_rec == VREC_ASK ? " - available in Dittobyte Launcher" : "");
     if (g_settings.video_rec == VREC_AUTO) {  // (the release's settings file: this PC's profile from the first start)
         settings_video_apply_recommended();
         g_settings.video_rec = VREC_DONE;
@@ -256,14 +256,12 @@ void settings_video_apply_recommended(void) {
     const VideoRec *r = &g_video_rec;
     if (!r->known) return;
     g_settings.res_mode = r->res_mode, g_settings.res_auto = false;
-    g_settings.fps60 = g_settings.fps60_lock = r->fps60;  // (60 fps: "always", not the experimental fallback)
     g_settings.aniso16 = r->aniso16;
 }
 
 bool settings_video_matches_recommended(void) {
     const VideoRec *r = &g_video_rec;
-    return r->known && g_settings.res_mode == r->res_mode && g_settings.fps60 == r->fps60 &&
-           g_settings.fps60_lock == r->fps60 && g_settings.aniso16 == r->aniso16;
+    return r->known && g_settings.res_mode == r->res_mode && g_settings.aniso16 == r->aniso16;
 }
 
 void settings_load(void) {
@@ -273,7 +271,7 @@ void settings_load(void) {
     FILE *f = fopen(SETTINGS_FILE, "r");
     if (!f) return;
     char line[1200];
-    bool tip_key = false, aspect_key = false, video_key = false;
+    bool tip_key = false, aspect_key = false, video_key = false, vol_v2_key = false;
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
         char key[64];
@@ -292,15 +290,14 @@ void settings_load(void) {
             continue;
         }
         if (fields != 2) continue;
+        if (!strcmp(key, "volume_v2")) { vol_v2_key = true; continue; }
         if (!strcmp(key, "aspect")) g_settings.aspect = !strcmp(val, "original") ? ASPECT_ORIGINAL : ASPECT_UNLOCKED;
         else if (!strcmp(key, "fullscreen")) g_settings.fullscreen = atoi(val) != 0;
         else if (!strcmp(key, "volume")) g_settings.volume = (float)atof(val);
         else if (!strcmp(key, "reverb")) g_settings.reverb = atoi(val) != 0;
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
-        else if (!strcmp(key, "fps60")) g_settings.fps60 = atoi(val) != 0;
-        else if (!strcmp(key, "fps60_lock")) g_settings.fps60_lock = atoi(val) != 0;
-        else if (!strcmp(key, "framegen")) g_settings.framegen = atoi(val) != 0;
+        else if (!strcmp(key, "discord_presence")) g_settings.discord = atoi(val) != 0;
         else if (!strcmp(key, "hud_decoupling")) g_settings.hud_decoupling = atoi(val) != 0;
         else if (!strcmp(key, "hdr")) g_settings.hdr = atoi(val) != 0;
         else if (!strcmp(key, "hdr_peak_nits")) { int n = atoi(val); g_settings.hdr_peak = n < 200 ? 200 : n > 10000 ? 10000 : n; }
@@ -318,7 +315,11 @@ void settings_load(void) {
             static const char *const names[GPU_COMPAT_N] = {"gpu_dynamic_vertex", "gpu_overlap", "gpu_straight_shaders", "gpu_xfb_mirror",
             "gpu_robust_access", "gpu_texture_prefetch", "gpu_prepare_shaders", "gpu_pages_outside"};
             for (int i = 0; i < GPU_COMPAT_N; i++)
-                if (!strcmp(key, names[i])) g_settings.gpu_compat[i] = !strcmp(val, "on") ? GPU_ON : !strcmp(val, "off") ? GPU_OFF : GPU_AUTO;
+                if (!strcmp(key, names[i])) {
+                    bool shader = i == GPU_SHADER_PREP;
+                    g_settings.gpu_compat[i] = !strcmp(val, "on") || (shader && !strcmp(val, "1")) ? GPU_ON :
+                                               !strcmp(val, "off") || (shader && !strcmp(val, "0")) ? GPU_OFF : GPU_AUTO;
+                }
         }
         else if (!strcmp(key, "aniso16")) g_settings.aniso16 = atoi(val) != 0;
         else if (!strcmp(key, "operation_mode")) g_settings.opmode = !strcmp(val, "handheld") ? 2 : !strcmp(val, "docked") ? 1 : 0;
@@ -352,7 +353,7 @@ void settings_load(void) {
         else if (!strcmp(key, "sharpening")) {
             for (int i = 0; i < SHARPEN_N; i++) if (!strcmp(val, sharpen_names[i])) g_settings.sharpen = i;
         }
-        else if (!strcmp(key, "temporal_aa")) g_settings.taa = !strcmp(val, "fsr2");
+        else if (!strcmp(key, "temporal_aa")) g_settings.taa = !strcmp(val, "fsr3") ? 2 : !strcmp(val, "fsr2") ? 1 : 0;
         else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
         else if (!strcmp(key, "dpad_move")) g_settings.dpad_move = atoi(val) != 0;
         else if (!strcmp(key, "rumble")) g_settings.rumble = atoi(val) != 0;
@@ -381,6 +382,7 @@ void settings_load(void) {
         }
         else if (!strcmp(key, "tracker")) g_settings.tracker = atoi(val) != 0;
         else if (!strcmp(key, "tracker_filters")) g_settings.tracker_filters = atoi(val);
+        else if (!strcmp(key, "screen_mode_set")) g_settings.screen_mode_set = atoi(val) != 0;
         else if (!strcmp(key, "menu_tip_seen")) g_settings.menu_tip_seen = atoi(val) != 0, tip_key = true;
         else if (!strcmp(key, "aspect_asked")) g_settings.aspect_asked = atoi(val) != 0, aspect_key = true;
         else if (!strcmp(key, "video_recommended"))
@@ -430,8 +432,11 @@ void settings_load(void) {
     if (!tip_key) g_settings.menu_tip_seen = true;  // (a settings file from before the note: not a first launch)
     if (!aspect_key) g_settings.aspect_asked = true;  // (likewise: the aspect ratio was chosen already)
     if (!video_key) g_settings.video_rec = VREC_ASK;  // (a file from before the recommendation: offered once, not imposed)
+    // A settings file from before the 300% default (no volume_v2 key) still at 100%: the old default, never touched -
+    // it gets the new one. Any other value was the player's choice and stays.
+    if (!vol_v2_key && g_settings.volume > 0.995f && g_settings.volume < 1.005f) g_settings.volume = 3.0f;
     if (g_settings.volume < 0) g_settings.volume = 0;
-    if (g_settings.volume > 2) g_settings.volume = 2;
+    if (g_settings.volume > 8) g_settings.volume = 8;  // (800%: audio.c gain_limit_s16, issue #17)
     if (!(g_settings.mouse_sens >= 0.1f && g_settings.mouse_sens <= 5)) g_settings.mouse_sens = 1.0f;
     if (g_settings.rumble_strength < 25 || g_settings.rumble_strength > 100) g_settings.rumble_strength = 100;
     LOG("[settings] loaded %s\n", SETTINGS_FILE);
@@ -440,16 +445,17 @@ void settings_load(void) {
 void settings_save(void) {
     FILE *f = fopen(SETTINGS_FILE, "w");
     if (!f) { LOG("[settings] cannot write %s\n", SETTINGS_FILE); return; }
-    fprintf(f, "# PokeL-ARecomp settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
+    fprintf(f, "# Ceus settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
     fprintf(f, "aspect = %s\n", g_settings.aspect == ASPECT_ORIGINAL ? "original" : "unlocked");
     fprintf(f, "fullscreen = %d\n", g_settings.fullscreen);
     fprintf(f, "volume = %.2f\n", g_settings.volume);
+    fprintf(f, "volume_v2 = 1\n");  // (the 300% default is in place: settings_load leaves 100% alone from now on)
     fprintf(f, "reverb = %d\n", g_settings.reverb);
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
     fprintf(f, "show_fps = %d\n", g_settings.show_fps);
-    fprintf(f, "fps60 = %d\n", g_settings.fps60);
-    fprintf(f, "fps60_lock = %d\n", g_settings.fps60_lock);
-    fprintf(f, "framegen = %d\n", g_settings.framegen);
+    fprintf(f, "discord_presence = %d\n", g_settings.discord);
+    // Ignore legacy overrides on load and clear them for older launchers on save.
+    fprintf(f, "fps60 = 0\nfps60_lock = 0\nframegen = 0\n");
     fprintf(f, "hud_decoupling = %d\n", g_settings.hud_decoupling);
     fprintf(f, "aniso16 = %d\n", g_settings.aniso16);
     fprintf(f, "hdr = %d\n", g_settings.hdr);
@@ -479,7 +485,7 @@ void settings_save(void) {
     fprintf(f, "xess_quality = %d\n", g_settings.xess_quality);
     fprintf(f, "antialias = %s\n", g_settings.antialias == AA_SMAA ? "smaa" : "off");
     fprintf(f, "sharpening = %s\n", sharpen_names[g_settings.sharpen >= 0 && g_settings.sharpen < SHARPEN_N ? g_settings.sharpen : 0]);
-    fprintf(f, "temporal_aa = %s\n", g_settings.taa ? "fsr2" : "game");
+    fprintf(f, "temporal_aa = %s\n", g_settings.taa == 2 ? "fsr3" : g_settings.taa == 1 ? "fsr2" : "game");
     fprintf(f, "resolution = %s\n", g_settings.res_auto ? "auto" : res_name(g_settings.res_mode));
     fprintf(f, "inv_keys = %d\n", g_settings.inv_keys);
     fprintf(f, "dpad_move = %d\n", g_settings.dpad_move);
@@ -506,6 +512,7 @@ void settings_save(void) {
     fprintf(f, "aspect_asked = %d\n", g_settings.aspect_asked);
     fprintf(f, "video_recommended = %s\n",
             g_settings.video_rec == VREC_AUTO ? "auto" : g_settings.video_rec == VREC_DONE ? "done" : "none");
+    fprintf(f, "screen_mode_set = %d\n", g_settings.screen_mode_set);
     fprintf(f, "menu_tip_seen = %d\n", g_settings.menu_tip_seen);
     fprintf(f, "onedrive_kept = %d\n", g_settings.onedrive_kept);
     static const char *const letters[] = {"off", "explored", "map"};

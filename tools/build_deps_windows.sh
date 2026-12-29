@@ -6,7 +6,7 @@
 # SDL3 (zlib licence) and the compiler runtime DLLs still come from MSYS2.
 # Needs: the packages from tools/setup_windows.ps1 (clang, make, nasm). Skipped when its output exists
 # (delete build/deps-win to redo).
-# `tools/build_deps_windows.sh aarch64` (tools/za/dist-arm64.sh): the same FFmpeg for Windows ARM64 into
+# `tools/build_deps_windows.sh aarch64` (tools/ceus/dist-arm64.sh): the same FFmpeg for Windows ARM64 into
 # build/deps-win-arm64, cross-compiled with llvm-mingw (github.com/mstorsjo/llvm-mingw: aarch64-w64-mingw32-clang and its
 # tools on PATH, or LLVM_MINGW=<its folder>) and with FFmpeg's NEON assembly (clang assembles it, no nasm): the tablets
 # and Windows on ARM machines it is for decode the movies' VP9 on the CPU.
@@ -46,12 +46,14 @@ unpack() { rm -rf "$S/$2" && mkdir -p "$S/$2" && tar -xf "$S/$1" -C "$S/$2" --st
 fetch https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz \
       8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e ffmpeg-9.0.2.tar.xz
 
-if [ ! -f "$P/lib/libavcodec.dll.a" ]; then
+if [ ! -f "$P/lib/libavcodec.dll.a" ] || [ ! -f "$P/lib/libswresample.dll.a" ]; then
+    # (swresample on: FFmpeg's Opus decoder depends on it - without it configure dropped the decoder silently, and the
+    # game's music, decoded through hwopus (runtime/services/opus.c), had none: issue #17)
     unpack ffmpeg-9.0.2.tar.xz $FF
     (cd "$S/$FF" && ./configure --prefix="$P" "${ARCHCFG[@]}" --target-os=mingw32 \
         --enable-shared --disable-static \
         --disable-autodetect --disable-programs --disable-doc --disable-network --disable-avdevice --disable-avfilter \
-        --disable-swresample --disable-everything \
+        --disable-everything \
         --enable-protocol=file --enable-demuxer=matroska,mov \
         --enable-decoder=vp9,vp8,vorbis,opus,h264,aac --enable-parser=vp9,vp8,vorbis,opus,h264,aac \
         && make -j"$JOBS" && make install)

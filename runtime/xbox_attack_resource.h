@@ -1,4 +1,4 @@
-// On-disk metadata written by zaprompts; no player-specific values are compiled in.
+// On-disk metadata written by ceusprompts; no player-specific values are compiled in.
 #pragma once
 #define XBOX_ATTACK_METADATA_SIZE 80u
 #define XBOX_ATTACK_MAX_ARC (16u << 20)

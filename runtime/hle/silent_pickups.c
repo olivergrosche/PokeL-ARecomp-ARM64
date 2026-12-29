@@ -102,13 +102,13 @@ int silent_seashell_total(void) {
 }
 
 // game thread, every frame (warp.c give_item_tick): a silent Heart Container's refill.
-// Dev mode only (a source checkout: rt_dev_mode): LARECOMP_FLYIN_SHOTS=<from>:<every>:<count> (test): window shots (game + overlays) into build/frames/flyin_<frame>.png
+// Dev mode only (a source checkout: rt_dev_mode): CEUS_FLYIN_SHOTS=<from>:<every>:<count> (test): window shots (game + overlays) into build/frames/flyin_<frame>.png
 void silent_pickups_tick(uint64_t frame) {
     static long from = -2, every, count;
     if (from == -2) {
         from = -1;
         extern bool rt_dev_mode(void);
-        const char *e = rt_dev_mode() ? ENV("LARECOMP_FLYIN_SHOTS") : NULL;
+        const char *e = rt_dev_mode() ? ENV("CEUS_FLYIN_SHOTS") : NULL;
         if (e && sscanf(e, "%ld:%ld:%ld", &from, &every, &count) != 3) from = -1;
         if (from >= 0) mkdir("build/frames", 0755);
     }
@@ -116,10 +116,10 @@ void silent_pickups_tick(uint64_t frame) {
         extern char g_window_shot_request[256];  // (runtime/nvn/metal.m: saved with the next frame)
         snprintf(g_window_shot_request, sizeof g_window_shot_request, "build/frames/flyin_%05llu.png", (unsigned long long)frame);
     }
-    static long dump_at = -2;  // LARECOMP_SILENT_DUMP_AT=<frame>[:<flag>,...] (test, dev mode): what the save holds then
+    static long dump_at = -2;  // CEUS_SILENT_DUMP_AT=<frame>[:<flag>,...] (test, dev mode): what the save holds then
     if (dump_at == -2) {
         extern bool rt_dev_mode(void);
-        dump_at = rt_dev_mode() && ENV("LARECOMP_SILENT_DUMP_AT") ? atol(ENV("LARECOMP_SILENT_DUMP_AT")) : -1;
+        dump_at = rt_dev_mode() && ENV("CEUS_SILENT_DUMP_AT") ? atol(ENV("CEUS_SILENT_DUMP_AT")) : -1;
     }
     if (dump_at >= 0 && (long)frame == dump_at) {
         extern bool flags_ext_get(int idx);
@@ -127,7 +127,7 @@ void silent_pickups_tick(uint64_t frame) {
             (unsigned long long)LD64(PIECES), __builtin_popcountll(LD64(PIECES) & 0xFFFFFFFFull), (unsigned long long)LD64(SHELLS),
             __builtin_popcountll(LD64(SHELLS) & ((1ull << 50) - 1)), LD16(CONTAINERS), LD32(GA(LIVE_SAVE) + 0x5540),
             (int)(int16_t)LD16(HP), max_hp());
-        const char *f = strchr(ENV("LARECOMP_SILENT_DUMP_AT"), ':');
+        const char *f = strchr(ENV("CEUS_SILENT_DUMP_AT"), ':');
         for (; f && *f; f = strchr(f, ',')) {
             int idx = atoi(++f);
             LOG("[silent] flag %d: %d\n", idx, flags_ext_get(idx));

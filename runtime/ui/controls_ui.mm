@@ -1,4 +1,4 @@
-// The settings' Controls tab (in game: menu.mm; start screen: launcher.mm, both through menu_tabs_draw), in option rows
+// The Settings menu's Controls tab (menu.mm), in option rows
 // (runtime/ui/option_rows.h), and its Configure inputs page for the bindings (runtime/input_bind.h): DEVICE and the
 // categories on the left, the chosen category's bindings on the right. A on a category moves the cursor to its
 // bindings; A on a binding waits for the new button / key (Esc or 5 s without a press cancels; a button already in
@@ -22,7 +22,7 @@ SDL_JoystickID input_active_pad(void);   // runtime/hle/input.c: the controller 
 void input_apply_background(void);
 bool menu_la_rows(void);  // runtime/ui/menu.mm: Link's Awakening's rows shown (the game loaded is it)
 }
-#define TR(en, pt) UI_TR(en, pt)  // (runtime/settings.h: the start screen's PT | EN)
+#define TR(en, pt) UI_TR(en, pt)
 
 // ------------------------------------------------------------------ Configure inputs: what's on it
 enum { CAT_BUTTONS, CAT_TRIGGERS, CAT_STICKS, CAT_DPAD, N_CAT };
@@ -34,7 +34,7 @@ static const char *cat_name(int c) {
     default: return TR("D-pad", "Direcional");
     }
 }
-static const char *const k_cat_hook[N_CAT] = {"buttons", "triggers", "sticks", "dpad"};  // (LARECOMP_CONTROLS_SUB)
+static const char *const k_cat_hook[N_CAT] = {"buttons", "triggers", "sticks", "dpad"};  // (CEUS_CONTROLS_SUB)
 
 struct Bind { int slot; const char *label; const char *section; };  // section: a header before this row
 static int cat_rows(int cat, bool pad, Bind *out) {
@@ -137,7 +137,7 @@ static void stick_mouse_rows() {
 // "Controller" when none is connected (bindings for one connected later), then the keyboard.
 struct Device { SDL_JoystickID id; char name[64]; int fam; bool pad; };
 static int pad_fam(SDL_JoystickID id) {
-    if (!id || getenv("LARECOMP_PAD_TYPE")) return bind_label_family();  // (none / a test pretending one)
+    if (!id || getenv("CEUS_PAD_TYPE")) return bind_label_family();  // (none / a test pretending one)
     return input_family_of_type(SDL_GetGamepadTypeForID(id));
 }
 static int list_devices(Device *d, int cap) {
@@ -167,7 +167,7 @@ static int g_back_frame = -10;     // the frame B / Esc went back a step here (t
 enum { FOCUS_NONE, FOCUS_CONFIGURE, FOCUS_DEVICE, FOCUS_CAT, FOCUS_RIGHT };
 static int g_focus;                // put the cursor on this row when it's drawn
 
-// B / Esc this frame went back a step on the Configure inputs page (menu.mm / launcher.mm: don't close too)
+// B / Esc this frame went back a step on the Configure inputs page (menu.mm: don't close too)
 extern "C" bool controls_ui_took_back(void) { return g_back_frame == ImGui::GetFrameCount(); }
 
 static void take_focus(int want) {  // (right after the row: it's the last item)
@@ -193,7 +193,7 @@ static bool keyboard_pressed(void) {
            ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_RightArrow, false);
 }
 
-// A finished capture keeps larecomp.ini current; a swap is said under the list (another row changed too)
+// A finished capture keeps ceus.ini current; a swap is said under the list (another row changed too)
 static void watch_results(int fam, char *msg, size_t cap) {
     static int seen = -1;
     int rdev, rslot, rother, serial, kind = bind_last_result(&rdev, &rslot, &rother, &serial);
@@ -281,7 +281,7 @@ static void configure_inputs(float scale) {
             if (waiting) snprintf(val, sizeof val, "%s...  %d", g_dev_pad ? TR("Press a button", "Aperte um botão")
                                                                           : TR("Press a key", "Aperte uma tecla"), (ms + 999) / 1000);
             else snprintf(val, sizeof val, "%s", g_dev_pad ? bind_pad_label(g_bind_pad[b.slot], fam) : bind_key_label(g_bind_key[b.slot]));
-            // the same button / key on two inputs (a hand-edited larecomp.ini): red
+            // the same button / key on two inputs (a hand-edited ceus.ini): red
             const int16_t *t = g_dev_pad ? g_bind_pad : g_bind_key;
             bool dup = false;
             for (int j = 0, m = g_dev_pad ? BIND_PAD_COUNT : BIND_KEY_COUNT; j < m; j++)
@@ -310,20 +310,20 @@ extern "C" void controls_tab_draw(float scale) {
     int frame = ImGui::GetFrameCount();
     if (frame - g_last_frame > 1) g_sub = false, g_focus = FOCUS_NONE, g_in_right = false;  // (back on the tab)
     g_last_frame = frame;
-    // (test) LARECOMP_CONTROLS_SUB=<buttons|triggers|sticks|dpad>[:right][:key]: on that page, the cursor on the category
+    // (test) CEUS_CONTROLS_SUB=<buttons|triggers|sticks|dpad>[:right][:key]: on that page, the cursor on the category
     // (right: on its first binding; key: the keyboard's) - for a few frames, past the menu putting it on the tab bar
     static bool hook_done;
     static int hook_frames, hook_focus;
     if (!hook_done) {
         hook_done = true;
-        if (const char *h = getenv("LARECOMP_CONTROLS_SUB")) {
+        if (const char *h = getenv("CEUS_CONTROLS_SUB")) {
             pick_device(strstr(h, ":key") != NULL);
             g_sub = true, hook_focus = strstr(h, "right") ? FOCUS_RIGHT : FOCUS_CAT, hook_frames = 10;
             for (int c = 0; c < N_CAT; c++) if (!strncmp(h, k_cat_hook[c], strlen(k_cat_hook[c]))) g_cat = c;
         }
     }
     if (hook_frames > 0) hook_frames--, g_focus = hook_focus;
-    {   // a capture started elsewhere (LARECOMP_BIND_TEST): show it waiting
+    {   // a capture started elsewhere (CEUS_BIND_TEST): show it waiting
         int cd, cs;
         if (bind_capture_active(&cd, &cs, NULL) && (!g_sub || g_dev_pad != (cd == BIND_DEV_PAD) || g_cat != slot_cat(cs))) {
             if (!g_sub) pick_device(cd == BIND_DEV_KEY);
@@ -398,7 +398,7 @@ extern "C" void controls_tab_draw(float scale) {
     {
         const char *const names[] = {TR("Game layout", "Layout do jogo"), TR("Controller convention", "Padrão do controle")};
         opt_choice(TR("Confirm button", "Botão de confirmar"), &g_settings.menu_confirm, names, 2, MENU_CONFIRM_CONTROLLER,
-                   TR("Which button confirms in ZA Recomp's menus.", "Qual botão confirma nos menus do ZA Recomp."));
+                   TR("Which button confirms in Ceus's menus.", "Qual botão confirma nos menus do Ceus."));
     }
 
     stick_mouse_rows();

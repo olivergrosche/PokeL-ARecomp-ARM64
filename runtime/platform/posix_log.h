@@ -1,8 +1,8 @@
-// macOS / Linux session log (included by macos.c and linux.c): lasrecomp.log in the data folder is always the latest
-// run; a new start moves the previous one aside as lasrecomp-backup-<YYYYMMDD-HHMMSS>-<pid>.log (its last write, the
-// pid from its first line, 0 if unknown) and keeps the five newest of those, as on Windows. Moving instead of
+// macOS / Linux session log (included by macos.c and linux.c): Ceus.log in <data folder>/logs is always the
+// latest run; a new start moves the previous one aside as Ceus-<YYYY-MM-DD_HH-MM-SS>.log (its last write) and
+// keeps the five newest of those, as on Windows. Moving instead of
 // truncating also means a copy still running or quitting keeps writing to its own (moved) file. Processes started by
-// this one (the start screen re-executing itself for the game) get LASRECOMP_LOG_APPEND and append to the same log.
+// this one (the start screen re-executing itself for the game) get CEUS_LOG_APPEND and append to the same log.
 #pragma once
 #include <dirent.h>
 #include <stdbool.h>
@@ -20,18 +20,11 @@ static void session_log_backup(const char *dir, const char *name) {
     snprintf(from, sizeof from, "%s/%s", dir, name);
     struct stat st;
     if (lstat(from, &st) != 0 || !S_ISREG(st.st_mode)) return;
-    int pid = 0;
-    FILE *f = fopen(from, "r");
-    if (f) {
-        char line[128];
-        if (!fgets(line, sizeof line, f) || sscanf(line, "[log] %*[^,], pid %d", &pid) != 1 || pid < 0) pid = 0;
-        fclose(f);
-    }
     char when[32];
-    strftime(when, sizeof when, "%Y%m%d-%H%M%S", localtime(&st.st_mtime));
-    snprintf(to, sizeof to, "%s/lasrecomp-backup-%s-%d.log", dir, when, pid);
-    for (int i = 1; access(to, F_OK) == 0 && i < 100; i++)  // (never replace another backup)
-        snprintf(to, sizeof to, "%s/lasrecomp-backup-%s-%d-%d.log", dir, when, pid, i);
+    strftime(when, sizeof when, "%Y-%m-%d_%H-%M-%S", localtime(&st.st_mtime));
+    snprintf(to, sizeof to, "%s/Ceus-%s.log", dir, when);
+    for (int i = 2; access(to, F_OK) == 0 && i < 100; i++)  // (never replace another kept run)
+        snprintf(to, sizeof to, "%s/Ceus-%s-%d.log", dir, when, i);
     rename(from, to);
 }
 
@@ -50,7 +43,7 @@ static void session_log_prune(const char *dir) {
     char path[1400];
     for (struct dirent *e; (e = readdir(d));) {
         size_t len = strlen(e->d_name);
-        if (strncmp(e->d_name, "lasrecomp-backup-", 17) || len < 22 || len >= sizeof logs->name ||
+        if (strncmp(e->d_name, "Ceus-", sizeof "Ceus-" - 1) || len < sizeof "Ceus-.log" || len >= sizeof logs->name ||
             strcmp(e->d_name + len - 4, ".log")) continue;
         struct stat st;
         snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
@@ -72,19 +65,21 @@ static void session_log_prune(const char *dir) {
     free(logs);
 }
 
-// stdout / stderr -> <dir>/lasrecomp.log (path_out: its path, emptied on failure).
-static void session_log_open(const char *dir, char *path_out, size_t n) {
-    snprintf(path_out, n, "%s/lasrecomp.log", dir);
-    bool append = getenv("LASRECOMP_LOG_APPEND") != NULL;
+// stdout / stderr -> <dir>/logs/Ceus.log (path_out: its path, emptied on failure).
+static void session_log_open(const char *data_dir, char *path_out, size_t n) {
+    char dir[1100];
+    snprintf(dir, sizeof dir, "%s/logs", data_dir);
+    mkdir(dir, 0755);
+    snprintf(path_out, n, "%s/Ceus.log", dir);
+    bool append = getenv("CEUS_LOG_APPEND") != NULL;
     if (!append) {
-        session_log_backup(dir, "lasrecomp.prev.log");  // (the earlier macOS scheme's one backup)
-        session_log_backup(dir, "lasrecomp.log");
+        session_log_backup(dir, "Ceus.log");
         session_log_prune(dir);
     }
     if (!freopen(path_out, "a", stderr)) { path_out[0] = 0; return; }
     setvbuf(stderr, NULL, _IONBF, 0);
     dup2(STDERR_FILENO, STDOUT_FILENO);
-    setenv("LASRECOMP_LOG_APPEND", "1", 1);
+    setenv("CEUS_LOG_APPEND", "1", 1);
     // (a first line: an empty log then means writing failed - e.g. a full disk - not another start; its pid names
     // the backup later)
     time_t now = time(NULL);

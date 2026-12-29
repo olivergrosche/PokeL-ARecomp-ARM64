@@ -99,11 +99,11 @@ static MtlFormat mtl_format(uint32_t f) {
     case 0x49: return (MtlFormat){MTLPixelFormatBC4_RUnorm};
     case 0x4A: return (MtlFormat){MTLPixelFormatBC4_RSnorm};
     case 0x4B: return (MtlFormat){MTLPixelFormatBC5_RGUnorm};
-    // 0x4C = signed RGTC2 (interior normal maps break if decoded unsigned). LARECOMP_BC5_UNORM=1 decodes it
+    // 0x4C = signed RGTC2 (interior normal maps break if decoded unsigned). CEUS_BC5_UNORM=1 decodes it
     // unsigned: that removes the overworld grass hatch/moire (see notes/PLAN.md) but wrecks interiors.
     case 0x4C: {
         static int unorm = -1;  // (per texture lookup: getenv scans the environment)
-        if (unorm < 0) unorm = getenv("LARECOMP_BC5_UNORM") != NULL;
+        if (unorm < 0) unorm = getenv("CEUS_BC5_UNORM") != NULL;
         return (MtlFormat){unorm ? MTLPixelFormatBC5_RGUnorm : MTLPixelFormatBC5_RGSnorm};
     }
     case 0x4D: return (MtlFormat){MTLPixelFormatBC7_RGBAUnorm};
@@ -170,7 +170,7 @@ typedef struct {
     bool presented;      // has been shown by backend_present (a swapchain image)
     uint64_t touched_frame;  // last frame it was written (cleared at the first write of a frame when reshaped)
     uint32_t level_gen;      // g_level_gen when last used as a render target
-    uint64_t frame_cleared;  // LARECOMP_FRAME_CLEAR: frame it was last cleared at first use
+    uint64_t frame_cleared;  // CEUS_FRAME_CLEAR: frame it was last cleared at first use
     float sx, sy;        // allocation scale relative to the guest's size
     int reg;             // slot in g_reg (live textures, for the "largest textures" dump) + 1
     int tp;              // runtime/nvn/texpatch.c: 0 not checked yet, -1 none, else known UI texture + 1
@@ -236,7 +236,7 @@ void renderer_set_alloc_scale(float ax, float ay) { g_al_x = ax; g_al_y = ay; }
 
 static bool tex_scalable(const NvnTexture *t) {
     static int off = -1;  // (per texture lookup: cached)
-    if (off < 0) off = getenv("LARECOMP_NO_SCALE") != NULL;
+    if (off < 0) off = getenv("CEUS_NO_SCALE") != NULL;
     if (off) return false;
     if (t->target != 1 || t->samples > 1 || !(t->flags & 8) || t->width < 32 || t->height < 16) return false;
     float a = (float)t->width / (float)t->height;
@@ -257,7 +257,7 @@ bool renderer_texture_first_write(NvnTexture *t) {
 
 // A new level gets fresh render-target memory on the Switch (black); ours keep the previous level's pixels, which
 // show wherever a level never draws (the phone booth's surroundings). Render targets are cleared at their first
-// use after a level change (LARECOMP_KEEP_TARGETS=1 disables).
+// use after a level change (CEUS_KEEP_TARGETS=1 disables).
 static uint32_t g_level_gen = 1;
 static void level_change_check(void) {
     extern const char *game_level_name(void);
@@ -267,16 +267,16 @@ static void level_change_check(void) {
         strlcpy(last, lv, sizeof last);
         // only levels that never draw their surroundings: clearing everywhere also wipes targets other rooms
         // carry over (a house lost a band of its walls)
-        if (!strncmp(lv, "TelephoneBox", 12) || getenv("LARECOMP_CLEAR_ALL_LEVELS")) g_level_gen++;
+        if (!strncmp(lv, "TelephoneBox", 12) || getenv("CEUS_CLEAR_ALL_LEVELS")) g_level_gen++;
     }
 }
-// Scene render targets are cleared to transparent black at their first use in each frame (LARECOMP_NO_FRAME_CLEAR=1
+// Scene render targets are cleared to transparent black at their first use in each frame (CEUS_NO_FRAME_CLEAR=1
 // disables): pixels a frame never draws (inside pits, around generated rooms) otherwise keep older frames' content
 // and smear (moving enemies over a pit left trails, the pit rim repeated downwards). Verified 2026-10-08 on
 // rando/DevGen3 Tail Cave 07D: clean dark pit, no trails; overworld / dungeon rooms otherwise unchanged.
 bool renderer_texture_frame_fresh(NvnTexture *t) {
     static int on = -1;
-    if (on < 0) on = getenv("LARECOMP_NO_FRAME_CLEAR") == NULL;
+    if (on < 0) on = getenv("CEUS_NO_FRAME_CLEAR") == NULL;
     TexBackend *b = t ? (TexBackend *)t->backend : NULL;
     if (!on || !b || !b->scalable || b->frame_cleared == renderer_exec_frame() + 1) return false;
     b->frame_cleared = renderer_exec_frame() + 1;
@@ -286,13 +286,13 @@ bool renderer_texture_frame_fresh(NvnTexture *t) {
 bool renderer_texture_level_fresh(NvnTexture *t) {
     TexBackend *b = t ? (TexBackend *)t->backend : NULL;
     static int keep = -1;
-    if (keep < 0) keep = getenv("LARECOMP_KEEP_TARGETS") != NULL;
+    if (keep < 0) keep = getenv("CEUS_KEEP_TARGETS") != NULL;
     if (!b || keep || b->level_gen == g_level_gen) return false;
     if (!b->scalable) { b->level_gen = g_level_gen; return false; }  // scene buffers only: UI textures the game draws once
                                                                        // and reuses (rupee counter) must keep their contents
     bool fresh = b->level_gen != 0;  // first use ever: nothing stale to hide
     b->level_gen = g_level_gen;
-    if (fresh && getenv("LARECOMP_LOG_LEVELCLEAR"))
+    if (fresh && getenv("CEUS_LOG_LEVELCLEAR"))
         LOG("[levelclear] gen %u frame %llu tex %p %ux%u fmt %#x addr %llx\n", g_level_gen, (unsigned long long)renderer_exec_frame(), (void *)t,
             t->width, t->height, t->format, (unsigned long long)t->addr);
     return fresh;
@@ -347,7 +347,7 @@ static TexBackend *tex_backend(NvnTexture *t) {
     }
     TexBackend *b = calloc(1, sizeof *b);
     b->scalable = tex_scalable(t);
-    if (t->width == 1920 && t->height == 1080 && getenv("LARECOMP_LOG_SCALABLE"))
+    if (t->width == 1920 && t->height == 1080 && getenv("CEUS_LOG_SCALABLE"))
         LOG("[scale] 1920x1080 tex %p f%#x flags %#x target %u samples %u levels %u -> scalable %d (%s)\n", (void *)t, t->format,
             t->flags, t->target, t->samples, t->levels, b->scalable, t->label);
     create_backend_texture(t, b);
@@ -369,14 +369,14 @@ int renderer_texpatch_of(NvnTexture *t) {
 // NaN), in some runs from the start and in most after a window resize, which reallocates every scalable target
 // (issue #205: switching fullscreen / windowed). Match display and the fixed resolutions draw the whole target, so
 // nothing past it is read. Its own command buffer, committed before the frame's that use the texture.
-// LARECOMP_NEW_TARGET_FILL=<r>,<g>,<b>,<a> (test): that colour instead (depth 1, stencil 0xff); nan,0,nan,0 shows
+// CEUS_NEW_TARGET_FILL=<r>,<g>,<b>,<a> (test): that colour instead (depth 1, stencil 0xff); nan,0,nan,0 shows
 // the band every time without this clear's zeros.
 static void clear_new_target(id<MTLTexture> tex) {
     static int fill = -1;
     static float fc[4];
     if (fill < 0)
-        fill = getenv("LARECOMP_NEW_TARGET_FILL") &&
-               sscanf(getenv("LARECOMP_NEW_TARGET_FILL"), "%f,%f,%f,%f", &fc[0], &fc[1], &fc[2], &fc[3]) == 4;
+        fill = getenv("CEUS_NEW_TARGET_FILL") &&
+               sscanf(getenv("CEUS_NEW_TARGET_FILL"), "%f,%f,%f,%f", &fc[0], &fc[1], &fc[2], &fc[3]) == 4;
     MTLPixelFormat pf = tex.pixelFormat;
     // (the depth / stencil formats mtl_format gives)
     bool depth = pf == MTLPixelFormatDepth16Unorm || pf == MTLPixelFormatDepth32Float ||
@@ -566,13 +566,13 @@ static void upload_texture(NvnTexture *t, TexBackend *b, id<MTLBlitCommandEncode
     if (full_hash_budget_frame != g_frame_counter) { full_hash_budget_frame = g_frame_counter; full_hash_budget = 4 << 20; }
     const uint8_t *mem = (const uint8_t *)(uintptr_t)t->addr;
     static int always_full = -1;
-    if (always_full < 0) always_full = getenv("LARECOMP_TEX_FULLHASH") ? 1 : 0;
+    if (always_full < 0) always_full = getenv("CEUS_TEX_FULLHASH") ? 1 : 0;
     bool full = b->dynamic || !b->uploaded || always_full;
     if (!full && g_frame_counter - b->full_frame >= 120 && full_hash_budget >= total) { full = true; full_hash_budget -= total; }
     bool identified_now = !b->tp;  // (button prompts / Hero Mode icon: re-uploaded when their look changes)
     if (identified_now) b->tp = texpatch_marker(t);
     bool restyle = b->tp > 0 && b->tp <= TEXPATCH_RECOLOUR_BASE && b->uploaded && b->tp_gen != texpatch_generation();
-    bool fast = tex_fast_hash();  // (runtime/nvn/tex_hash.h; LARECOMP_TEX_FASTHASH=0: the previous hashes)
+    bool fast = tex_fast_hash();  // (runtime/nvn/tex_hash.h; CEUS_TEX_FASTHASH=0: the previous hashes)
     if (!full && !restyle) {
         uint64_t sh = fast ? tex_hash_sample(mem, total) : fnv_sample(mem, total);
         if (sh == b->sample_hash) return;
@@ -614,8 +614,8 @@ static void upload_texture(NvnTexture *t, TexBackend *b, id<MTLBlitCommandEncode
             if (b->tp > 0 && layer == 0) texpatch_apply(b->tp - 1, lv, lin, l.w, l.h, row);
             uint8_t *data = lin;
             uint32_t out_row = row;
-            static int bc5log;  // LARECOMP_LOG_BC5: endpoint bytes of BC5 (0x4B/0x4C) textures (unorm ~128 vs snorm ~0)
-            if ((t->format == 0x4B || t->format == 0x4C) && lv == 0 && bc5log < 12 && getenv("LARECOMP_LOG_BC5")) {
+            static int bc5log;  // CEUS_LOG_BC5: endpoint bytes of BC5 (0x4B/0x4C) textures (unorm ~128 vs snorm ~0)
+            if ((t->format == 0x4B || t->format == 0x4C) && lv == 0 && bc5log < 12 && getenv("CEUS_LOG_BC5")) {
                 bc5log++;
                 int hist[4] = {0};
                 for (uint64_t i = 0; i + 16 <= sz; i += 16) { hist[lin[i] >> 6]++; hist[lin[i + 8] >> 6]++; }
@@ -844,11 +844,11 @@ void backend_init(void) {
                                            options:MTLResourceStorageModeShared deallocator:nil];
     if (!g_guest_buffer) FATAL("cannot wrap guest heap in a Metal buffer (max %llu)\n", (uint64_t)dev.maxBufferLength);
     renderer_init(dev);
-    if (getenv("LARECOMP_ASPECT_TEST") && g_ga) {  // (g_ga: a game version selected - not on the start screen)  // experiment: widen the game's 16:9 aspect constant
+    if (getenv("CEUS_ASPECT_TEST") && g_ga) {  // (g_ga: a game version selected - not on the start screen)  // experiment: widen the game's 16:9 aspect constant
         float *k = (float *)(uintptr_t)GA(ASPECT_LITERAL);
         mprotect((void *)((uintptr_t)k & ~0x3fffull), 0x4000, PROT_READ | PROT_WRITE);
-        LOG("[aspect] constant %f -> %f\n", *k, (float)atof(getenv("LARECOMP_ASPECT_TEST")));
-        *k = (float)atof(getenv("LARECOMP_ASPECT_TEST"));
+        LOG("[aspect] constant %f -> %f\n", *k, (float)atof(getenv("CEUS_ASPECT_TEST")));
+        *k = (float)atof(getenv("CEUS_ASPECT_TEST"));
     }
     LOG("[metal] %s, heap buffer %llu MB\n", dev.name.UTF8String, (uint64_t)HEAP_MAX >> 20);
 }
@@ -1286,12 +1286,12 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         extern bool widescreen_allowed(void);
         // render scale + placement in the window: runtime/nvn/output_scale.c (Video tab "Internal resolution")
         // GPU busy time since the last frame (renderer.m renderer_gpu_busy: the union of the command buffers' spans): the
-        // game's command buffers and the window image's (LARECOMP_DYNRES_COUNT_PRESENT=0: the game's only, as before)
+        // game's command buffers and the window image's (CEUS_DYNRES_COUNT_PRESENT=0: the game's only, as before)
         extern uint64_t g_gpu_total_ns, g_gpu_win_ns, g_gpu_sum_ns;
         extern uint64_t renderer_gpu_busy(id<MTLCommandBuffer> done, bool win);
         static uint64_t gpu_prev, win_prev, sum_prev;
         static int count_present = -1;
-        if (count_present < 0) count_present = !getenv("LARECOMP_DYNRES_COUNT_PRESENT") || atoi(getenv("LARECOMP_DYNRES_COUNT_PRESENT"));
+        if (count_present < 0) count_present = !getenv("CEUS_DYNRES_COUNT_PRESENT") || atoi(getenv("CEUS_DYNRES_COUNT_PRESENT"));
         uint64_t gpu_now = __atomic_load_n(&g_gpu_total_ns, __ATOMIC_RELAXED), win_now = __atomic_load_n(&g_gpu_win_ns, __ATOMIC_RELAXED);
         uint64_t sum_now = __atomic_load_n(&g_gpu_sum_ns, __ATOMIC_RELAXED);
         double game_ms = gpu_prev ? (gpu_now - gpu_prev) / 1e6 : -1, win_ms = count_present ? (win_now - win_prev) / 1e6 : -1;
@@ -1359,12 +1359,12 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         }
         [enc endEncoding];
-        static long menu_at = -1;  // test hook: open the menu at this frame (LARECOMP_MENU_AT)
-        if (menu_at < 0) menu_at = getenv("LARECOMP_MENU_AT") ? atol(getenv("LARECOMP_MENU_AT")) : 0;
+        static long menu_at = -1;  // test hook: open the menu at this frame (CEUS_MENU_AT)
+        if (menu_at < 0) menu_at = getenv("CEUS_MENU_AT") ? atol(getenv("CEUS_MENU_AT")) : 0;
         if (menu_at && (long)frame + 1 == menu_at) { extern void menu_test_open(void); menu_test_open(); }
         menu_render(dev, cb, drawable.texture);
-        static long win_shot = -1;  // LARECOMP_WINDOW_SHOT=<frame>: save the final window image (game + menu)
-        if (win_shot < 0) win_shot = getenv("LARECOMP_WINDOW_SHOT") ? atol(getenv("LARECOMP_WINDOW_SHOT")) : 0;
+        static long win_shot = -1;  // CEUS_WINDOW_SHOT=<frame>: save the final window image (game + menu)
+        if (win_shot < 0) win_shot = getenv("CEUS_WINDOW_SHOT") ? atol(getenv("CEUS_WINDOW_SHOT")) : 0;
         id<MTLTexture> shot_tex = nil;
         extern char g_window_shot_request[256];  // test hooks (runtime/hle/hookshot.c): save the next frame here
         if ((win_shot && (long)frame + 1 == win_shot) || g_window_shot_request[0]) {
@@ -1384,19 +1384,19 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         // an explicit time one 60 Hz frame ahead gives the system the deadline the game actually has, in both modes:
         // the clock follows it (mid-range at 60 fps, measured 0.4-0.6 ms on a 0.3-1.8 ms calibration pass), the frame
         // fits again and the game returns to 60. presentDrawable:afterMinimumDuration: and showing the image a second
-        // time at 60 Hz in the 30 mode did not move the clock. LARECOMP_PRESENT_DEADLINE=0: a plain present (as before).
+        // time at 60 Hz in the 30 mode did not move the clock. CEUS_PRESENT_DEADLINE=0: a plain present (as before).
         static int deadline = -1;
         if (deadline < 0) {
-            deadline = !getenv("LARECOMP_PRESENT_DEADLINE") || atoi(getenv("LARECOMP_PRESENT_DEADLINE"));
+            deadline = !getenv("CEUS_PRESENT_DEADLINE") || atoi(getenv("CEUS_PRESENT_DEADLINE"));
             LOG("[metal] presents %s\n", deadline ? "carry a one-frame deadline (GPU clock)" : "without a deadline");
         }
-        // (debug) LARECOMP_ASYNC_SHOTS=<from>,<every>,<count>: the window image of those frames -> build/aframes/, copied
+        // (debug) CEUS_ASYNC_SHOTS=<from>,<every>,<count>: the window image of those frames -> build/aframes/, copied
         // on the GPU inside this command buffer and encoded to PNG on a background thread once it has completed: no CPU
         // wait, so the frames show what overlapping CPU / GPU work really produced (a waited shot hides it)
         {
             static long af_from = -2, af_every, af_count;
             if (af_from == -2) {
-                const char *e = getenv("LARECOMP_ASYNC_SHOTS");
+                const char *e = getenv("CEUS_ASYNC_SHOTS");
                 af_from = -1;
                 if (e && sscanf(e, "%ld,%ld,%ld", &af_from, &af_every, &af_count) == 3) mkdir("build/aframes", 0755);
                 else af_from = -1;
@@ -1412,7 +1412,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
                 [bl endEncoding];
                 uint64_t fno = frame;
                 static dispatch_queue_t bg;
-                if (!bg) bg = dispatch_queue_create("larecomp.aframes", DISPATCH_QUEUE_SERIAL);
+                if (!bg) bg = dispatch_queue_create("ceus.aframes", DISPATCH_QUEUE_SERIAL);
                 [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
                     (void)done;
                     dispatch_async(bg, ^{
@@ -1425,8 +1425,8 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
                             bgra ? (kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst) : (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
                         CGImageRef img = CGBitmapContextCreateImage(ctx);
                         char path[256];
-                        static int raw = -1;  // LARECOMP_ASYNC_RAW=1: RGBA8 rows as they are (frame_N_WxH.raw), no encoding - keeps up at 60 fps
-                        if (raw < 0) raw = getenv("LARECOMP_ASYNC_RAW") != NULL;
+                        static int raw = -1;  // CEUS_ASYNC_RAW=1: RGBA8 rows as they are (frame_N_WxH.raw), no encoding - keeps up at 60 fps
+                        if (raw < 0) raw = getenv("CEUS_ASYNC_RAW") != NULL;
                         if (raw) {
                             snprintf(path, sizeof path, "build/aframes/frame_%05llu_%lux%lu%s.raw", (unsigned long long)fno, (unsigned long)w, (unsigned long)h, bgra ? "_bgra" : "");
                             FILE *rf = fopen(path, "wb"); if (rf) { fwrite(px, 1, w * h * 4, rf); fclose(rf); }
@@ -1453,28 +1453,28 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         [cb commit];
         if (shot_tex) {
             [cb waitUntilCompleted];
-            // LARECOMP_SHOT_PATH: where (parallel test runs each write their own; default build/window.png)
+            // CEUS_SHOT_PATH: where (parallel test runs each write their own; default build/window.png)
             g_save_upright = true;
             if (g_window_shot_request[0]) {
                 renderer_save_texture(shot_tex, g_window_shot_request);
                 g_window_shot_request[0] = 0;
             } else {
-                renderer_save_texture(shot_tex, getenv("LARECOMP_SHOT_PATH") ? getenv("LARECOMP_SHOT_PATH") : "build/window.png");
-                if (getenv("LARECOMP_EXIT_AFTER_SHOT")) { fflush(stderr); _exit(0); }
+                renderer_save_texture(shot_tex, getenv("CEUS_SHOT_PATH") ? getenv("CEUS_SHOT_PATH") : "build/window.png");
+                if (getenv("CEUS_EXIT_AFTER_SHOT")) { fflush(stderr); _exit(0); }
             }
             g_save_upright = false;
         }
     }
     frames++;
     static long shot_every = -1;
-    if (shot_every < 0) { const char *e = getenv("LARECOMP_SCREENSHOT_EVERY"); shot_every = e ? atol(e) : 0; }
-    if (b && b->tex) {  // LARECOMP_SHOT_AT=<frame>,<frame>,... (ascending): the game image at those frames -> build/frames/frame_N.png
+    if (shot_every < 0) { const char *e = getenv("CEUS_SCREENSHOT_EVERY"); shot_every = e ? atol(e) : 0; }
+    if (b && b->tex) {  // CEUS_SHOT_AT=<frame>,<frame>,... (ascending): the game image at those frames -> build/frames/frame_N.png
         static const char *next;
         static int init;
-        if (!init) { init = 1; next = getenv("LARECOMP_SHOT_AT"); if (next) mkdir("build/frames", 0755); }
+        if (!init) { init = 1; next = getenv("CEUS_SHOT_AT"); if (next) mkdir("build/frames", 0755); }
         while (next && *next) {
             long at = strtol(next, (char **)&next, 10);
-            if ((long)frame < at) { while (next > getenv("LARECOMP_SHOT_AT") && next[-1] != ',') next--; break; }
+            if ((long)frame < at) { while (next > getenv("CEUS_SHOT_AT") && next[-1] != ',') next--; break; }
             if ((long)frame == at) {
                 char path[256];
                 snprintf(path, sizeof path, "build/frames/frame_%05llu.png", (unsigned long long)frame);
@@ -1483,21 +1483,21 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
             if (*next == ',') next++;
         }
     }
-    static long shot_from = -1;  // LARECOMP_SCREENSHOT_FROM=<frame>: periodic shots start there (into build/frames/)
-    if (shot_from < 0) { const char *e = getenv("LARECOMP_SCREENSHOT_FROM"); shot_from = e ? atol(e) : 0; }
+    static long shot_from = -1;  // CEUS_SCREENSHOT_FROM=<frame>: periodic shots start there (into build/frames/)
+    if (shot_from < 0) { const char *e = getenv("CEUS_SCREENSHOT_FROM"); shot_from = e ? atol(e) : 0; }
     if (shot_every && b && b->tex && frame % shot_every == 0 && (long)frame >= shot_from) {
         char path[256];
         if (shot_from) mkdir("build/frames", 0755);
         snprintf(path, sizeof path, shot_from ? "build/frames/frame_%05llu.png" : "build/frame_%05llu.png", frame);
         save_png(b->tex, path);
-        if (getenv("LARECOMP_EXIT_AFTER_SHOT")) { fflush(stderr); _exit(0); }
+        if (getenv("CEUS_EXIT_AFTER_SHOT")) { fflush(stderr); _exit(0); }
     }
     double now = SDL_GetTicks() / 1000.0;
-    static double fps_iv = -1, prev_present, max_gap;  // LARECOMP_FPS_INTERVAL=<s>: fps line period (default 2)
-    if (fps_iv < 0) fps_iv = getenv("LARECOMP_FPS_INTERVAL") ? atof(getenv("LARECOMP_FPS_INTERVAL")) : 2.0;
+    static double fps_iv = -1, prev_present, max_gap;  // CEUS_FPS_INTERVAL=<s>: fps line period (default 2)
+    if (fps_iv < 0) fps_iv = getenv("CEUS_FPS_INTERVAL") ? atof(getenv("CEUS_FPS_INTERVAL")) : 2.0;
     if (prev_present > 0 && now - prev_present > max_gap) max_gap = now - prev_present;
-    static double hitch_ms = -1;  // LARECOMP_LOG_HITCH_MS=<ms>: every present gap over that (tests: hitches per run)
-    if (hitch_ms < 0) hitch_ms = getenv("LARECOMP_LOG_HITCH_MS") ? atof(getenv("LARECOMP_LOG_HITCH_MS")) : 0;
+    static double hitch_ms = -1;  // CEUS_LOG_HITCH_MS=<ms>: every present gap over that (tests: hitches per run)
+    if (hitch_ms < 0) hitch_ms = getenv("CEUS_LOG_HITCH_MS") ? atof(getenv("CEUS_LOG_HITCH_MS")) : 0;
     if (hitch_ms > 0 && prev_present > 0 && (now - prev_present) * 1000 > hitch_ms)
         LOG("[hitch] t=%.2f frame %llu gap %.0f ms\n", now, (unsigned long long)frame, (now - prev_present) * 1000);
     prev_present = now;
@@ -1526,22 +1526,22 @@ static void present_hooks(void) {
     pace_frame();  // (pace.c: the game's 30 fps mode when frames don't fit 60)
     extern void input_frame(uint64_t frame);
     input_frame(total_frames);
-    static long slow_ms = -1;  // LARECOMP_SIM_SLOW_FRAME_MS=<ms>: sleep per presented frame (simulate a slow machine)
-    if (slow_ms < 0) slow_ms = getenv("LARECOMP_SIM_SLOW_FRAME_MS") ? atol(getenv("LARECOMP_SIM_SLOW_FRAME_MS")) : 0;
-    static long slow_until = -1;  // LARECOMP_SLOW_FRAME_UNTIL=<frame>: the stall ends there (frame pacing recovery tests)
-    if (slow_until < 0) slow_until = getenv("LARECOMP_SLOW_FRAME_UNTIL") ? atol(getenv("LARECOMP_SLOW_FRAME_UNTIL")) : 0;
+    static long slow_ms = -1;  // CEUS_SIM_SLOW_FRAME_MS=<ms>: sleep per presented frame (simulate a slow machine)
+    if (slow_ms < 0) slow_ms = getenv("CEUS_SIM_SLOW_FRAME_MS") ? atol(getenv("CEUS_SIM_SLOW_FRAME_MS")) : 0;
+    static long slow_until = -1;  // CEUS_SLOW_FRAME_UNTIL=<frame>: the stall ends there (frame pacing recovery tests)
+    if (slow_until < 0) slow_until = getenv("CEUS_SLOW_FRAME_UNTIL") ? atol(getenv("CEUS_SLOW_FRAME_UNTIL")) : 0;
     if (slow_ms > 0 && total_frames > 2600 && (!slow_until || (long)total_frames < slow_until)) usleep((useconds_t)slow_ms * 1000);
     extern void fnprof_frame(uint64_t frame);
     fnprof_frame(total_frames);
     extern void warp_frame(uint64_t frame);
     warp_frame(total_frames);
-    extern void reboot_test_frame(uint64_t frame);  // runtime/main.c (LARECOMP_REBOOT_AT)
+    extern void reboot_test_frame(uint64_t frame);  // runtime/main.c (CEUS_REBOOT_AT)
     reboot_test_frame(total_frames);
     extern void save_editor_frame(uint64_t frame);
     save_editor_frame(total_frames);
     extern bool g_debug_frame;
     static long debug_at = -1;
-    if (debug_at < 0) { const char *e = getenv("LARECOMP_DEBUG_FRAME"); debug_at = e ? atol(e) : 0; }
+    if (debug_at < 0) { const char *e = getenv("CEUS_DEBUG_FRAME"); debug_at = e ? atol(e) : 0; }
     level_change_check();
     extern volatile int g_debug_frame_request;
     if (g_debug_frame_request) { g_debug_frame_request = 0; debug_at = (long)total_frames + 1; }
@@ -1555,7 +1555,7 @@ void backend_present(NvnTexture *t) {
     if (rq_on()) rq_present(t, frame, true);
     else backend_present_now(t, frame);
     uint64_t t1 = plat_now_ns();
-    g_present_ns += t1 - t0;  // (LARECOMP_LOG_PACE, pace.c)
+    g_present_ns += t1 - t0;  // (CEUS_LOG_PACE, pace.c)
     present_hooks();
     g_hooks_ns += plat_now_ns() - t1;
 }
@@ -1573,16 +1573,16 @@ void ui_window_init(void) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) FATAL("SDL_Init: %s\n", SDL_GetError());
     input_load_user_mappings();
     int win_w = 1280, win_h = 720;
-    if (getenv("LARECOMP_WINDOW")) sscanf(getenv("LARECOMP_WINDOW"), "%dx%d", &win_w, &win_h);
-    // LARECOMP_HIDDEN=1: never shown (automated test runs render off screen without taking the user's focus)
+    if (getenv("CEUS_WINDOW")) sscanf(getenv("CEUS_WINDOW"), "%dx%d", &win_w, &win_h);
+    // CEUS_HIDDEN=1: never shown (automated test runs render off screen without taking the user's focus)
     SDL_WindowFlags wflags = SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (getenv("LARECOMP_HIDDEN")) wflags |= SDL_WINDOW_HIDDEN;
-    window = SDL_CreateWindow("LAS Recomp", win_w, win_h, wflags);
+    if (getenv("CEUS_HIDDEN")) wflags |= SDL_WINDOW_HIDDEN;
+    window = SDL_CreateWindow("Ceus", win_w, win_h, wflags);
     if (!window) FATAL("SDL_CreateWindow: %s\n", SDL_GetError());
     rt_window_icon(window);
     // Launcher always opens in windowed mode first; fullscreen applies once the game launches or if requested in-game
     extern int g_start_screen;
-    if (!g_start_screen && g_settings.fullscreen && !getenv("LARECOMP_WINDOW") && !getenv("LARECOMP_HIDDEN")) SDL_SetWindowFullscreen(window, true);
+    if (!g_start_screen && g_settings.fullscreen && !getenv("CEUS_WINDOW") && !getenv("CEUS_HIDDEN")) SDL_SetWindowFullscreen(window, true);
     SDL_MetalView view = SDL_Metal_CreateView(window);
     layer = (__bridge CAMetalLayer *)SDL_Metal_GetLayer(view);
     dev = MTLCreateSystemDefaultDevice();
@@ -1591,9 +1591,9 @@ void ui_window_init(void) {
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     // The display's vsync stays on: without it frames show as soon as they're done, which tears (seen on a 5120x1440
     // display), for ~2-3 fps near the limit at most (the game paces itself to vi.c's emulated 60 Hz vsync, and the two
-    // clocks drift). LARECOMP_DISPLAY_SYNC=0: off (tests).
-    layer.displaySyncEnabled = !getenv("LARECOMP_DISPLAY_SYNC") || atoi(getenv("LARECOMP_DISPLAY_SYNC")) != 0;
-    layer.framebufferOnly = getenv("LARECOMP_WINDOW_SHOT") ? NO : YES;
+    // clocks drift). CEUS_DISPLAY_SYNC=0: off (tests).
+    layer.displaySyncEnabled = !getenv("CEUS_DISPLAY_SYNC") || atoi(getenv("CEUS_DISPLAY_SYNC")) != 0;
+    layer.framebufferOnly = getenv("CEUS_WINDOW_SHOT") ? NO : YES;
 }
 
 SDL_Window *ui_window(void) { return window; }

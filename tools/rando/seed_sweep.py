@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Seed sweep (LAS Recomp test tool, issue #144): generate many seeds and re-check each one's beatability against the
+"""Seed sweep (Ceus test tool, issue #144): generate many seeds and re-check each one's beatability against the
 Field's own walkability (field_reach.py) - not only against the logic the seed was made with.
 
-Each seed is made by las_headless.py with LARECOMP_CHECK_ONLY (item placement + its playthrough check, no game files
+Each seed is made by las_headless.py with CEUS_CHECK_ONLY (item placement + its playthrough check, no game files
 written). The second check repeats the playthrough with every bush / dig location also needing a region its tile can
 actually be walked to from (field_reach.tile_regions): a seed the logic finishes but this doesn't is a bush / dig tile
 the logic thinks is open too early - the circular dig-spot gates of #81 / #144. Seed IDs are encoded like
@@ -231,7 +231,7 @@ def run_one(job):
     req = os.path.join(tmp, 'request.json')
     with open(req, 'w') as f:
         json.dump(request(sid, o, level), f)
-    env = dict(os.environ, PYTHONHASHSEED='0', LARECOMP_CHECK_ONLY='1')
+    env = dict(os.environ, PYTHONHASHSEED='0', CEUS_CHECK_ONLY='1')
     try:
         r = subprocess.run([sys.executable, os.path.join(HERE, 'las_headless.py'), romfs, os.path.join(tmp, 'out'), req],
                            env=env, capture_output=True, text=True, timeout=TIMEOUT)
@@ -243,7 +243,7 @@ def run_one(job):
     own, strict, lost = check_seed(os.path.join(tmp, 'out'), level, walk, o.get('triforce_needed', 0))
     if full and not own and not strict:  # (the whole seed: enemies, mini-bosses, every room edit)
         env = dict(os.environ, PYTHONHASHSEED='0')
-        env.pop('LARECOMP_CHECK_ONLY', None)
+        env.pop('CEUS_CHECK_ONLY', None)
         try:
             r = subprocess.run([sys.executable, os.path.join(HERE, 'las_headless.py'), romfs, os.path.join(tmp, 'full'),
                                 req], env=env, capture_output=True, text=True, timeout=TIMEOUT)

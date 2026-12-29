@@ -23,7 +23,7 @@ static float g_scale = 1;
 static std::string g_desc_hover, g_desc_focus, g_desc_shown;  // this frame's hovered / selected row, and the last shown
 static std::string g_desc_first;  // the page's first row (shown until a row is selected or hovered)
 
-static const ImU32 kGold = IM_COL32(242, 181, 68, 255);  // (ZA Recomp's gold, as its start screen)
+static const ImU32 kGold = IM_COL32(242, 181, 68, 255);
 
 // Upper case, Portuguese's accented letters too (UTF-8 Latin-1: C3 A0..BE -> C3 80..9E, but not ÷)
 static void upper_utf8(std::string &t) {
@@ -299,8 +299,8 @@ bool opt_colour(const char *label, CosColour *c, int slot, const char *desc) {
         ImGui::GetWindowDrawList()->AddRect(ImVec2(x1 - sw, y0), ImVec2(x1, y0 + sw), IM_COL32(255, 255, 255, 90),
                                             4 * g_scale);
     }
-    static int test_open = -1;  // LARECOMP_OPEN_PICKER=1 (test): the first Custom row's picker opens by itself
-    if (test_open < 0) test_open = getenv("LARECOMP_OPEN_PICKER") != NULL;
+    static int test_open = -1;  // CEUS_OPEN_PICKER=1 (test): the first Custom row's picker opens by itself
+    if (test_open < 0) test_open = getenv("CEUS_OPEN_PICKER") != NULL;
     if (test_open) test_open = 0, open = true;
     if (open) ImGui::OpenPopup("##picker");
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * g_scale, 14 * g_scale));
@@ -351,7 +351,7 @@ bool opt_text(const char *label, char *buf, size_t cap, const char *hint, const 
 // the left pane's end: its child window, and the description the right pane shows
 static void left_end(void) {
     ImGui::PopStyleVar();
-    if (const char *t = getenv("LARECOMP_OPT_SCROLL")) ImGui::SetScrollY(ImGui::GetScrollMaxY() * (float)atof(t));  // (test)
+    if (const char *t = getenv("CEUS_OPT_SCROLL")) ImGui::SetScrollY(ImGui::GetScrollMaxY() * (float)atof(t));  // (test)
     ImGui::EndChild();
     // the description: the hovered row (mouse) wins, else the selected one (controller), else the last shown
     if (!g_desc_hover.empty()) g_desc_shown = g_desc_hover;

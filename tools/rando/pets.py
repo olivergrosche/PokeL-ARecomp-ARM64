@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pets (LAS Recomp addition): companions found as items, like any other item in the pool.
+"""Pets (Ceus addition): companions found as items, like any other item in the pool.
 
   Rooster  (setting pet-rooster): logic token `rooster` (LAS logic already uses it wherever the Flying Rooster can stand
            in for the feather or hookshot, inside dungeons only with bad-pets = "Companions allowed in dungeons").

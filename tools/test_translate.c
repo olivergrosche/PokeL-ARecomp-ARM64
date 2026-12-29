@@ -218,7 +218,7 @@ int main(int argc, char **argv) {
     if (getenv("TT_GMEM_CHUNK_SHIFT")) maxwell_gmem_chunk_shift = (uint32_t)atoi(getenv("TT_GMEM_CHUNK_SHIFT"));
     // TT_GMEM_LAZY=1: chunks imported lazily (table, buffer references, GDirect push constants)
     maxwell_gmem_lazy = getenv("TT_GMEM_LAZY") && atoi(getenv("TT_GMEM_LAZY")) != 0;
-    // TT_GMEM_FS_MISS=1: every fragment shader counts misses, no early tests (LARECOMP_VK_GMEM_FS_MISS)
+    // TT_GMEM_FS_MISS=1: every fragment shader counts misses, no early tests (CEUS_VK_GMEM_FS_MISS)
     maxwell_gmem_fs_miss = maxwell_gmem_lazy && getenv("TT_GMEM_FS_MISS") && atoi(getenv("TT_GMEM_FS_MISS")) != 0;
 #ifdef WITH_GLSL
     shaderc_compiler_t comp = shaderc_compiler_initialize();

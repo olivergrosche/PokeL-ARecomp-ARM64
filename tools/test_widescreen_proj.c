@@ -1,5 +1,5 @@
 // Pokémon Legends: Arceus's camera projection for windows that aren't 16:9 (runtime/hle/widescreen_proj.h, called from
-// the patched projection builder: tools/pla_patches.py _pla_proj_aspect): no game files, no window.
+// the patched projection builder: tools/ceus_patches.py _ceus_proj_aspect): no game files, no window.
 // Build + run: tools/test_widescreen_proj.py (exits non-zero when a check fails).
 // Each case goes window -> output_scale() (runtime/nvn/output_scale.c: the shape the render targets are reallocated
 // at) -> widescreen_proj_aspect -> the game's builder (f_7002994d60's perspective branch and its common tail, written

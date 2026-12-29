@@ -24,14 +24,11 @@ extern "C" {
 #include "../rando.h"
 #include "../settings.h"
 extern const char *g_romfs_dir;
-extern int g_start_screen;  // hle/warp.c
-void launcher_play_seed(const char *seed);  // ui/launcher.mm
 extern char g_window_shot_request[256];  // runtime/hle/hookshot.c (test shots)
 }
 
-// Play a seed ("" = vanilla): in game the game reboots on it; on the start screen (Settings) the game starts with it
+// Play a seed ("" = vanilla): in game the game reboots on it
 static void play_seed(const char *name) {
-    if (g_start_screen) { launcher_play_seed(name); return; }
     rando_select(name);
     rt_request_reboot(RT_REBOOT_GAME);
 }
@@ -124,7 +121,7 @@ struct GenOpts {
     bool shuffle_instruments = false, shuffle_dungeons = false, randomize_enemies = false, randomize_music = false;
     bool open_mabe = false, fast_songs = true, ohko = false, boss_cutscenes = false, spoiler = true;
     int start_rupees = 0;
-    // planned (LAS Recomp additions, not implemented yet)
+    // planned (Ceus additions, not implemented yet)
     int entrances = 0;        // off / dungeons / + houses, caves & connector caves (3 = old "+ connectors": now 2)
     bool decoupled = false, pots = false, grass = false;
     bool no_buffs = false;    // no-buff-drops: enemies never drop Guardian Acorns / Pieces of Power
@@ -172,7 +169,7 @@ static void tri_mode_from_opts(void) {
 
 
 // ---- Seed IDs: a 30-character code (Crockford base32, XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX) holding the random seed and
-// every generation option, with a checksum in the last 5 bits. Same ID + same LAS Recomp version = the same seed, so
+// every generation option, with a checksum in the last 5 bits. Same ID + same Ceus version = the same seed, so
 // IDs can be shared. The generator gets the ID itself as its seed string. Bump SEED_ID_VERSION when the bit layout
 // changes. v2: 36-bit random part; v3: + dungeon room shuffle; v4: 25 characters, + shopsanity, pets, Trendy Game
 // prizes (v2 / v3 IDs had 20: they still load, the options they don't hold are off); v5: 30 characters, + Triforce hunt
@@ -265,7 +262,7 @@ static std::string seed_id_decode(const char *text, GenOpts &o) {
     x.n = 0;
     int ver = (int)x.get(4);
     if (bits == SEED_ID_BITS ? ver != SEED_ID_VERSION : bits == SEED_ID_BITS_V4 ? ver != 4 : ver != 2 && ver != 3)
-        return "made by another LAS Recomp version (ID format " + std::to_string(ver) + ")";
+        return "made by another Ceus version (ID format " + std::to_string(ver) + ")";
     GenOpts t = o;
     t.rng = x.get(36);
     t.logic = (int)x.get(3); t.dungeon_items = (int)x.get(2); t.keysanity = (int)x.get(2); t.traps = (int)x.get(3);
@@ -295,7 +292,7 @@ static std::string seed_id_decode(const char *text, GenOpts &o) {
     return "";
 }
 
-// The New seed options are kept across restarts (larecomp.ini rando_options): their seed ID without the random part,
+// The New seed options are kept across restarts (ceus.ini rando_options): their seed ID without the random part,
 // which re-rolls for every seed. Not the seed name either. Saved once a change is done (no row being dragged / typed in).
 static void opts_key(const GenOpts &o, char *out, size_t cap) {
     GenOpts t = o;
@@ -369,11 +366,11 @@ static std::string clean_name(const char *in) {  // a seed name as a folder name
 }
 
 // The seed generator: the standalone helper (tools/rando/rando_gen.spec, `make rando-helper`; no Python needed) next to
-// the executable or in the .app's Resources (LARECOMP_RANDO_GEN=<path>: that one), else (source tree) the LAS venv
+// the executable or in the .app's Resources (CEUS_RANDO_GEN=<path>: that one), else (source tree) the LAS venv
 // running tools/rando/las_headless.py. Either takes <romfs> <seed dir> <request.json> and prints
 // `stage <fraction> <label>` lines.
 static std::vector<std::string> generator_cmd(void) {
-    if (const char *g = getenv("LARECOMP_RANDO_GEN")) return {g};
+    if (const char *g = getenv("CEUS_RANDO_GEN")) return {g};
     char p[1024], s[1024];  // (runtime/paths.h: <exe dir>/rando-gen/, <exe dir>/../Resources/rando-gen/, the source tree)
     if (rt_resource("rando-gen/rando-gen" PLAT_EXE_SUFFIX, NULL, p, sizeof p)) return {p};
     if (rt_resource(NULL, "third_party/LAS-Randomizer/" PLAT_VENV_PYTHON, p, sizeof p) &&
@@ -513,9 +510,9 @@ static void gen_overlay(float scale) {
     if (!ImGui::BeginPopupModal("##gen", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
                                                    ImGuiWindowFlags_NoSavedSettings))
         return;
-    // test hook: LARECOMP_RANDO_GEN_SHOTS=<prefix> saves <prefix>_gen.png (past 30%) and <prefix>_done.png, then
-    // presses Play Now (with LARECOMP_RANDO_GEN_TEST)
-    static const char *shots = getenv("LARECOMP_RANDO_GEN_SHOTS");
+    // test hook: CEUS_RANDO_GEN_SHOTS=<prefix> saves <prefix>_gen.png (past 30%) and <prefix>_done.png, then
+    // presses Play Now (with CEUS_RANDO_GEN_TEST)
+    static const char *shots = getenv("CEUS_RANDO_GEN_SHOTS");
     static int shot_state, done_frames;
     bool test_play = false;
     if (shots) {
@@ -575,24 +572,24 @@ static std::string g_spoiler_seed;  // seed whose spoiler page is open
 extern "C" void rando_tab_draw(float scale) {
     (void)scale;
     if (!g_scanned) scan();
-    static bool spoiler_test;  // LARECOMP_SPOILER_TEST=<seed>: open that seed's spoiler page (test hook)
-    if (!spoiler_test && getenv("LARECOMP_SPOILER_TEST")) { spoiler_test = true; g_spoiler_seed = getenv("LARECOMP_SPOILER_TEST"); }
+    static bool spoiler_test;  // CEUS_SPOILER_TEST=<seed>: open that seed's spoiler page (test hook)
+    if (!spoiler_test && getenv("CEUS_SPOILER_TEST")) { spoiler_test = true; g_spoiler_seed = getenv("CEUS_SPOILER_TEST"); }
     if (!g_spoiler_seed.empty()) {  // the spoiler page replaces the tab until Back
         if (!spoiler_view_draw(g_spoiler_seed, scale)) g_spoiler_seed.clear();
         return;
     }
-    static bool opts_once;  // the options the player last set (larecomp.ini)
+    static bool opts_once;  // the options the player last set (ceus.ini)
     if (!opts_once) { opts_once = true; opts_load(); }
-    static bool id_once;  // LARECOMP_RANDO_ID=<seed ID>: the tab starts with that ID's options (test hook)
-    if (const char *t = getenv("LARECOMP_RANDO_ID"); !id_once && t) {
+    static bool id_once;  // CEUS_RANDO_ID=<seed ID>: the tab starts with that ID's options (test hook)
+    if (const char *t = getenv("CEUS_RANDO_ID"); !id_once && t) {
         id_once = true;
         std::string err = seed_id_decode(t, g_opts);
         if (!err.empty()) LOG("[rando] test seed ID: %s\n", err.c_str());
         tri_mode_from_opts();
-        if (getenv("LARECOMP_TRI_RIGHT")) g_tri_to_right = true;  // (test: the Custom count's pane, cursor on it)
+        if (getenv("CEUS_TRI_RIGHT")) g_tri_to_right = true;  // (test: the Custom count's pane, cursor on it)
     }
-    static bool test_once;  // LARECOMP_RANDO_GEN_TEST=1|<name>[:<seed ID>]: generate a seed (with that ID's options)
-    if (const char *t = getenv("LARECOMP_RANDO_GEN_TEST"); !test_once && t) {  // as soon as the tab is shown (test hook)
+    static bool test_once;  // CEUS_RANDO_GEN_TEST=1|<name>[:<seed ID>]: generate a seed (with that ID's options)
+    if (const char *t = getenv("CEUS_RANDO_GEN_TEST"); !test_once && t) {  // as soon as the tab is shown (test hook)
         test_once = true;
         std::string nm = t;
         if (size_t c = nm.find(':'); c != std::string::npos) {
@@ -606,8 +603,7 @@ extern "C" void rando_tab_draw(float scale) {
     poll_generation();
     bool busy = g_gen_pid || g_gen_done;  // the generation overlay is up: the whole panel is greyed out under it
     ImGui::BeginDisabled(busy);
-    // (the start screen: no game loaded, nothing playing - and the seed's patches mustn't be applied yet)
-    const char *active = !g_start_screen && rando_seed_dir() ? rando_seed_dir() + 6 : NULL;
+    const char *active = rando_seed_dir() ? rando_seed_dir() + 6 : NULL;
     if (active) pets_ui_draw();  // (in game, a seed with companions: call one - above the panes)
 
     // Two panes (option_rows.h): seeds, the player's display settings, then a new seed's options; the right pane
@@ -740,7 +736,7 @@ extern "C" void rando_tab_draw(float scale) {
         static std::string id_msg;
         if (!g_opts.rng) g_opts.rng = new_rng();
         if (!opt_text_editing("Seed ID")) seed_id_encode(g_opts, idbuf, sizeof idbuf);
-        std::string d = "A seed ID holds the random seed and every option below: the same ID on the same LAS Recomp "
+        std::string d = "A seed ID holds the random seed and every option below: the same ID on the same Ceus "
                         "version makes the same seed. Enter a shared ID here to load its options.";
         if (!id_msg.empty()) d += "\n\n" + id_msg;
         if (opt_text("Seed ID", idbuf, sizeof idbuf, "", d.c_str())) {
@@ -979,7 +975,7 @@ extern "C" void rando_tab_draw(float scale) {
         opt_action(g_gen_status.c_str(), "", g_gen_status.c_str(), false);
     }
     // the right pane: the row's description, or with the Triforce hunt's Custom count there, the count to pick
-    static bool tri_test = getenv("LARECOMP_TRI_RIGHT") != NULL;  // (test: the Custom count's pane stays shown)
+    static bool tri_test = getenv("CEUS_TRI_RIGHT") != NULL;  // (test: the Custom count's pane stays shown)
     bool custom = g_opts.tri_needed > 0 && g_tri_mode == 3 && (g_tri_row_on || g_tri_in_right || g_tri_right_hover ||
                                                                  g_tri_to_right || tri_test);
     if (!custom) {

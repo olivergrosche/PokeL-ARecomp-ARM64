@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ceus
+Comment=Pokémon Legends: Arceus, recompiled (bring your own game files)
+Exec=ceus
+Icon=ceus
+Categories=Game;
+Terminal=false

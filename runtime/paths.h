@@ -1,18 +1,17 @@
-// Where LAS Recomp keeps its files (runtime/paths.c).
+// Where Ceus keeps its files (runtime/paths.c).
 //
 // Data root: everything the app writes or the user brings - extracted/ (game files), rando/ (seeds), save/,
-// cache/ (shaders / pipelines), fonts/ (imported), larecomp.ini. rt_paths_init() picks it and makes it the
+// cache/ (shaders / pipelines), fonts/ (imported), ceus.ini. rt_paths_init() picks it and makes it the
 // working directory, so the rest of the runtime opens those by their relative names. In order:
-//   1. LARECOMP_DATA_ROOT (tests, scratch installs)
-//   2. dev / portable mode: the starting directory already has extracted/ (a source checkout: `./build/lasrecomp
+//   1. CEUS_DATA (tests, scratch installs)
+//   2. dev / portable mode: the starting directory already has extracted/ (a source checkout: `./build/ceus
 //      extracted`, the test scripts) - used as is
 //   3. the folder named in data_root.txt in the platform's folder (4), chosen on the start screen (never inside the
 //      app); asks to try again / use the default when it's missing (a drive not connected)
-//   4. macOS: ~/Library/Application Support/com.peiikai.lasrecomp (the .app bundle itself is never written to)
+//   4. macOS: ~/Library/Application Support/com.dittobyte.ceus (the .app bundle itself is never written to)
 //      Windows: the folder of the .exe (portable, no installer); refuses to start, with a message, if not writable
-//      Linux: $XDG_DATA_HOME/zarecomp (~/.local/share/zarecomp; Pokémon Z-A: not LAS Recomp's lasrecomp/, its saves
-//      and larecomp.ini would be shared)
-//      LARECOMP_DATA_HOME (tests) stands in for it.
+//      Linux: $XDG_DATA_HOME/ceus (~/.local/share/ceus), or an existing installation.
+//      CEUS_DATA_HOME (tests) stands in for it.
 //
 // Resources: files that ship with the app (helper programs, the window icon) - next to the executable (the
 // Windows folder, the .app's Contents/MacOS), in the .app's Contents/Resources, or in the source tree.
@@ -24,8 +23,9 @@
 extern "C" {
 #endif
 
-#define RT_BUNDLE_ID "com.peiikai.lasrecomp"
+#define RT_BUNDLE_ID "com.dittobyte.ceus"
 
+void rt_detect_launcher_data(void);  // before platform logs initialize
 void rt_paths_init(void);         // first thing in main(), after plat_init
 const char *rt_data_root(void);   // absolute
 const char *rt_exe_dir(void);     // the program's folder (the start screen's updater replaces its files)
@@ -36,11 +36,11 @@ bool rt_data_root_early(char *out, size_t n);
 // Choosing another data folder (the start screen). NULL = it can be changed; else why not (rules 1 / 2).
 const char *rt_data_root_fixed(void);
 typedef struct {
-    char path[1100];               // where the data would go: the folder picked, or a "LAS Recomp" folder in it
+    char path[1100];               // where the data would go: the folder picked, or a "Ceus" folder in it
                                    // when it holds other things
     unsigned long long bytes;      // the data now (saves, seeds, settings, fonts, caches, game files)
     unsigned long long need, free; // space a move needs there (little on the same drive: hard links), space there
-    bool has_data;                 // LAS Recomp data already there: used as is, not moved into
+    bool has_data;                 // Ceus data already there: used as is, not moved into
     char refuse[160];              // why it can't be the data folder ("" = it can)
 } RtDataTarget;
 void rt_data_target(const char *picked, RtDataTarget *t);

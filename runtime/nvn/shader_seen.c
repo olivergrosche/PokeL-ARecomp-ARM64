@@ -26,7 +26,7 @@
 bool shader_seen_on(void) {
     static int v = -1;
     if (v < 0) {
-        const char *e = getenv("LARECOMP_SHADER_SEEN");
+        const char *e = getenv("CEUS_SHADER_SEEN");
         v = !(e && *e && !atoi(e));
     }
     return v;

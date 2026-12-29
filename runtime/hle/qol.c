@@ -17,8 +17,8 @@
 // one of 8 directions, returned in w0 as an angle (full turn = 2^32, 0 = down, 2^30 = right). With the setting on
 // it returns the stick's own angle (returns 1: the original function is skipped).
 int rt_snap_dir(Cpu *c) {
-    static int env = -1, logn;  // LARECOMP_MOVE_360=0/1: test override; LARECOMP_LOG_SNAP: log some calls
-    if (env < 0) { const char *e = getenv("LARECOMP_MOVE_360"); env = e ? atoi(e) != 0 : 2; logn = ENV("LARECOMP_LOG_SNAP") ? 0 : -1; }
+    static int env = -1, logn;  // CEUS_MOVE_360=0/1: test override; CEUS_LOG_SNAP: log some calls
+    if (env < 0) { const char *e = getenv("CEUS_MOVE_360"); env = e ? atoi(e) != 0 : 2; logn = ENV("CEUS_LOG_SNAP") ? 0 : -1; }
     float x, y;
     memcpy(&x, &c->v[1], 4);
     memcpy(&y, &c->v[2], 4);
@@ -43,14 +43,14 @@ int rt_snap_dir(Cpu *c) {
 // Walk speed (Gameplay tab, setting walk_speed): tools/patches.py WALK_SPEED_SITES hand over the multiplier Link's walk
 // / shield-walk state applies to its ramped speed (1, or 1.15 with a Piece of Power; s0) with the player actor.
 float rt_walk_speed(uint64_t player, float m, int site) {
-    static float env = -1;  // LARECOMP_WALK_SPEED=<mult>: test override; LARECOMP_LOG_WALK: log some calls
+    static float env = -1;  // CEUS_WALK_SPEED=<mult>: test override; CEUS_LOG_WALK: log some calls
     static int logn = -1;
-    static long mask = -1;  // LARECOMP_WALK_SITES=<bitmask>: (test) which sites scale (bits 30 / 31: animations)
+    static long mask = -1;  // CEUS_WALK_SITES=<bitmask>: (test) which sites scale (bits 30 / 31: animations)
     if (env < 0) {
-        const char *e = getenv("LARECOMP_WALK_SPEED");
+        const char *e = getenv("CEUS_WALK_SPEED");
         env = e ? (float)atof(e) : 0;
-        logn = ENV("LARECOMP_LOG_WALK") ? 0 : -1;
-        e = getenv("LARECOMP_WALK_SITES");
+        logn = ENV("CEUS_LOG_WALK") ? 0 : -1;
+        e = getenv("CEUS_WALK_SITES");
         mask = e ? strtol(e, NULL, 0) : -1;
     }
     float k = env > 0 ? env : g_settings.walk_speed;
@@ -100,7 +100,7 @@ static bool seed_no_buff(void) {
 }
 // on: the Gameplay tab's lever, or the seed was made with it
 static bool no_buff(void) {
-    const char *e = getenv("LARECOMP_NO_BUFF");  // test: 1 / 0 forces it
+    const char *e = getenv("CEUS_NO_BUFF");  // test: 1 / 0 forces it
     if (e) return atoi(e) != 0;
     return g_settings.no_buff_drops || seed_no_buff();
 }
@@ -178,10 +178,10 @@ int rt_underwater_skip_owned(uint64_t actor) {
 RT_ON_RESET(underwater_reset) { g_underwater = -1; }
 
 int rt_buff_replace(int allow) {
-    // LARECOMP_BUFF_PRIME=1 (test): every roll finds the Guardian Acorn counter full; =2: and every row allows buffs
+    // CEUS_BUFF_PRIME=1 (test): every roll finds the Guardian Acorn counter full; =2: and every row allows buffs
     // (grass then drops Acorns unless the option is on)
     static int test = -1;
-    if (test < 0) test = ENV("LARECOMP_BUFF_PRIME") ? atoi(ENV("LARECOMP_BUFF_PRIME")) : 0;
+    if (test < 0) test = ENV("CEUS_BUFF_PRIME") ? atoi(ENV("CEUS_BUFF_PRIME")) : 0;
     if (test) {
         uint64_t ps = LD64(GA(PLAYER_STATUS_PTR));  // PlayerStatus*
         if (ps) ST8(ps + 0xa5, 14);
@@ -218,14 +218,14 @@ static bool apply_tilt(int removed) {  // false: not set up yet (or not the name
     return true;
 }
 
-// LARECOMP_SETTING_AT="frame:key=value,..." (test): flip an in-game menu toggle at that presented frame, as the menu
+// CEUS_SETTING_AT="frame:key=value,..." (test): flip an in-game menu toggle at that presented frame, as the menu
 // would (move_360, blur_removal, dpad_move: 0 / 1; Cosmetics colour rows: a palette name or #RRGGBB - tunic, hearts,
 // hair, shield, skin, leaves, grass, sand; enemy_colours: 0 / 1 / 2; screen_filter: 0-3).
 static void setting_at_tick(void) {
     static const char *spec;
     static int init;
     static uint64_t last;
-    if (!init) { init = 1; spec = getenv("LARECOMP_SETTING_AT"); }
+    if (!init) { init = 1; spec = getenv("CEUS_SETTING_AT"); }
     if (!spec) return;
     extern uint64_t renderer_present_count(void);
     uint64_t now = renderer_present_count();
@@ -254,8 +254,8 @@ static void setting_at_tick(void) {
 // Game thread, once per frame (runtime/hle/input.c).
 void qol_tick(void) {
     setting_at_tick();
-    static int env = -1;  // LARECOMP_BLUR_REMOVAL=0/1: test override
-    if (env < 0) { const char *e = getenv("LARECOMP_BLUR_REMOVAL"); env = e ? atoi(e) != 0 : 2; }
+    static int env = -1;  // CEUS_BLUR_REMOVAL=0/1: test override
+    if (env < 0) { const char *e = getenv("CEUS_BLUR_REMOVAL"); env = e ? atoi(e) != 0 : 2; }
     int want = env == 2 ? g_settings.blur_removal : env;
     if (want != g_tilt_applied && apply_tilt(want)) {
         LOG("[qol] blur removal %s\n", want ? "on" : "off");

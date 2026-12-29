@@ -82,7 +82,7 @@ uint64_t rt_ticks(void) {
     // 19.2 MHz system tick
     uint64_t ns = plat_now_ns();
     static double scale = -1;
-    if (scale < 0) scale = getenv("LARECOMP_TICK_SCALE") ? atof(getenv("LARECOMP_TICK_SCALE")) : 1.0;
+    if (scale < 0) scale = getenv("CEUS_TICK_SCALE") ? atof(getenv("CEUS_TICK_SCALE")) : 1.0;
     if (scale != 1.0) ns = (uint64_t)(ns * scale);
     return (uint64_t)((__uint128_t)ns * 192 / 10000);
 }
@@ -121,6 +121,16 @@ static pthread_mutex_t g_mlock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t heap_size;
 static uint64_t tls_next = TLS_BASE;
 uint64_t kernel_heap_size(void) { return heap_size; }  // bytes from HEAP_BASE set by SetHeapSize
+// [addr, addr + size) lies in one mapped region (runtime/ceus_cheats.c: the cheat VM follows the game's pointers, which
+// may point anywhere before the game has set its objects up - reading unmapped guest memory would end the process)
+bool kernel_guest_mapped(uint64_t addr, uint64_t size) {
+    bool ok = false;
+    pthread_mutex_lock(&g_mlock);
+    for (int i = 0; i < nregions; i++)
+        if (addr >= regions[i].addr && addr + size <= regions[i].addr + regions[i].size) { ok = regions[i].type != 0; break; }
+    pthread_mutex_unlock(&g_mlock);
+    return ok;
+}
 // The largest physical memory region (svcMapPhysicalMemory): where a game on the SDK's virtual address memory keeps
 // what others keep in their heap. Its size (0: none), *addr its start.
 uint64_t kernel_phys_largest(uint64_t *addr) {
@@ -167,13 +177,13 @@ static void region_remove(uint64_t addr) {
 // Application memory (GetInfo 6 / 21) and what the process uses of it (GetInfo 7 / 22): the heap, physical memory
 // (svcMapPhysicalMemory) and ~64 MB for the code, stacks and kernel objects. As on hardware, a physical mapping
 // beyond it fails with LimitReached - Pokémon Z-A maps all the free memory as one pool, then keeps asking for 4 MB
-// pieces until refused. Off by default (LARECOMP_PHYS_LIMIT=1): with the limit the game keeps fewer characters / props
+// pieces until refused. Off by default (CEUS_PHYS_LIMIT=1): with the limit the game keeps fewer characters / props
 // loaded than on Ryujinx with its own (smaller) baseline - the 64 MB estimate is not what the hardware counts.
 #define APP_MEMORY 0xCD500000ull
 static uint64_t phys_mapped;
-static int phys_limit = -1;  // LARECOMP_PHYS_LIMIT=1: count physical memory as used and refuse mappings past APP_MEMORY
+static int phys_limit = -1;  // CEUS_PHYS_LIMIT=1: count physical memory as used and refuse mappings past APP_MEMORY
 static uint64_t used_memory(void) {
-    if (phys_limit < 0) phys_limit = getenv("LARECOMP_PHYS_LIMIT") != NULL;
+    if (phys_limit < 0) phys_limit = getenv("CEUS_PHYS_LIMIT") != NULL;
     return heap_size + (phys_limit ? phys_mapped : 0) + 0x4000000ull;
 }
 
@@ -350,7 +360,7 @@ void kernel_run_main(KThread *t, uint64_t x0, uint64_t x1, uint64_t x2, uint64_t
     g_main_thread = t;
     pthread_mutex_unlock(&g_klock);
     static bool watching;
-    const char *e = getenv("LARECOMP_HANG_DUMP");
+    const char *e = getenv("CEUS_HANG_DUMP");
     uint64_t s = e ? strtoull(e, NULL, 10) : 30;
     if (!watching && s) {
         watching = true;
@@ -461,7 +471,7 @@ static uint32_t block_current(int64_t timeout_ns) {
 }
 
 // (diagnostics) the last KTRACE_N condition variable (untimed waits) / mutex kernel calls, lock-free, for the [hang] dump: what each
-// thread did with which key / mutex word, and the words before and after. LARECOMP_KTRACE=0 turns it off.
+// thread did with which key / mutex word, and the words before and after. CEUS_KTRACE=0 turns it off.
 enum { KT_WAIT, KT_WAIT_END, KT_SIGNAL, KT_LOCK, KT_LOCK_END, KT_UNLOCK };
 #define KTRACE_N 256
 typedef struct { uint64_t ns, tid, addr, addr2; uint32_t w0, w1, w2, arg, kind; } KTrace;
@@ -469,7 +479,7 @@ static KTrace ktrace[KTRACE_N];
 static uint64_t ktrace_n;  // (__atomic builtins)
 static int ktrace_on = -1;
 static void kt(uint32_t kind, uint64_t addr, uint64_t addr2, uint32_t w0, uint32_t w1, uint32_t w2, uint32_t arg) {
-    if (ktrace_on < 0) ktrace_on = !getenv("LARECOMP_KTRACE") || atoi(getenv("LARECOMP_KTRACE")) != 0;
+    if (ktrace_on < 0) ktrace_on = !getenv("CEUS_KTRACE") || atoi(getenv("CEUS_KTRACE")) != 0;
     if (!ktrace_on) return;
     KTrace *e = &ktrace[__atomic_fetch_add(&ktrace_n, 1, __ATOMIC_RELAXED) % KTRACE_N];
     *e = (KTrace){plat_now_ns(), t_cur ? t_cur->id : 0, addr, addr2, w0, w1, w2, arg, kind};
@@ -514,8 +524,8 @@ static uint32_t svc_arbitrate_unlock(uint64_t addr) {
 }
 
 static uint32_t svc_wait_process_wide_key(uint64_t mutex, uint64_t key, uint32_t tag, int64_t timeout) {
-    static long late_us = -1;  // (test) LARECOMP_DEBUG_CV_LATE_WAIT=<us>: every condition variable wait starts that late
-    if (late_us < 0) late_us = getenv("LARECOMP_DEBUG_CV_LATE_WAIT") ? atol(getenv("LARECOMP_DEBUG_CV_LATE_WAIT")) : 0;
+    static long late_us = -1;  // (test) CEUS_DEBUG_CV_LATE_WAIT=<us>: every condition variable wait starts that late
+    if (late_us < 0) late_us = getenv("CEUS_DEBUG_CV_LATE_WAIT") ? atol(getenv("CEUS_DEBUG_CV_LATE_WAIT")) : 0;
     if (late_us > 0) usleep((useconds_t)late_us);  // (forces notify-before-wait races in the game's code: hle/delegate_null.c)
     pthread_mutex_lock(&g_klock);
     KThread *t = t_cur;
@@ -659,7 +669,7 @@ static uint32_t svc_wait_synchronization(uint64_t handles_ptr, int32_t count, in
     KThread *t = t_cur;
     uint32_t *hs = (uint32_t *)(uintptr_t)handles_ptr;
     uint32_t r;
-    if (ENV("LARECOMP_VSYNC_BT")) {  // (debug) who waits for the display's vsync event: the game's frame loop
+    if (ENV("CEUS_VSYNC_BT")) {  // (debug) who waits for the display's vsync event: the game's frame loop
         extern uint32_t vi_vsync_handle(void);
         static int shown;
         for (int i = 0; i < count && shown < 2; i++)
@@ -717,7 +727,7 @@ void rt_svc(Cpu *c, uint32_t imm, uint64_t pc) {
 }
 
 static void svc_entry(Cpu *c, uint32_t imm, uint64_t pc) {
-    if (prof_svc < 0) prof_svc = ENV("LARECOMP_PROF_SVC") != NULL;
+    if (prof_svc < 0) prof_svc = ENV("CEUS_PROF_SVC") != NULL;
     if (prof_svc && imm < 0x80) {
         uint64_t a0 = c->x[0], a1 = c->x[1], a2 = c->x[2], a3 = c->x[3], lr = c->x[30];
         uint32_t h0 = imm == 0x18 && a2 ? *(uint32_t *)(uintptr_t)a1 : 0;
@@ -750,7 +760,7 @@ static void svc_entry(Cpu *c, uint32_t imm, uint64_t pc) {
         }
         return;
     }
-    if (trace_svc < 0) trace_svc = getenv("LARECOMP_TRACE_SVC") != NULL;
+    if (trace_svc < 0) trace_svc = getenv("CEUS_TRACE_SVC") != NULL;
     if (!trace_svc) return svc_impl(c, imm, pc);
     uint64_t in[4] = {c->x[0], c->x[1], c->x[2], c->x[3]};
     svc_impl(c, imm, pc);
@@ -989,7 +999,7 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         break;
     }
     case 0x2C:  // MapPhysicalMemory(addr, size)
-        if (ENV("LARECOMP_LOG_VAMM")) LOG("[kernel] MapPhysicalMemory %llx +%llx\n", x[0], x[1]);
+        if (ENV("CEUS_LOG_VAMM")) LOG("[kernel] MapPhysicalMemory %llx +%llx\n", x[0], x[1]);
         pthread_mutex_lock(&g_mlock);
         if (used_memory() && phys_limit && used_memory() + phys_new_bytes(x[0], x[1]) > APP_MEMORY) {
             pthread_mutex_unlock(&g_mlock);
@@ -1004,7 +1014,7 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         x[0] = R_OK;
         break;
     case 0x2D:  // UnmapPhysicalMemory(addr, size)
-        if (ENV("LARECOMP_LOG_VAMM")) LOG("[kernel] UnmapPhysicalMemory %llx +%llx\n", x[0], x[1]);
+        if (ENV("CEUS_LOG_VAMM")) LOG("[kernel] UnmapPhysicalMemory %llx +%llx\n", x[0], x[1]);
         pthread_mutex_lock(&g_mlock);
         phys_unmap(x[0], x[1]);
         pthread_mutex_unlock(&g_mlock);
@@ -1018,7 +1028,7 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         x[0] = R_OK;
         x[1] = kernel_new_handle(ev);
         x[2] = kernel_new_handle(ev);
-        if (ENV("LARECOMP_PROF_SVC")) LOG("[evt] guest w=%llx r=%llx lr=%llx\n", (unsigned long long)x[1], (unsigned long long)x[2], (unsigned long long)x[30]);
+        if (ENV("CEUS_PROF_SVC")) LOG("[evt] guest w=%llx r=%llx lr=%llx\n", (unsigned long long)x[1], (unsigned long long)x[2], (unsigned long long)x[30]);
         break;
     }
     default:
@@ -1127,7 +1137,7 @@ void kernel_dump_threads(const char *prefix) {
     if (locked) pthread_mutex_unlock(&g_klock);
 }
 
-// The hang dump, one facility for the whole runtime. LARECOMP_HANG_DUMP=<s> (default 30, 0 off), checked every
+// The hang dump, one facility for the whole runtime. CEUS_HANG_DUMP=<s> (default 30, 0 off), checked every
 // second from the main guest thread's start:
 // - the main guest thread in one kernel wait that long (startup hangs on Windows with few cores leave no other trace)
 // - the renderer's own checks (runtime/nvn/rqueue.c, kernel_hang_hooks): no frame presented twice that long after the
@@ -1195,7 +1205,7 @@ void kernel_reset(void) {
     pthread_mutex_unlock(&g_klock);
 }
 
-// LARECOMP_WAIT_DUMP=<seconds>: every so often, what each guest thread waits on (hangs: who holds what)
+// CEUS_WAIT_DUMP=<seconds>: every so often, what each guest thread waits on (hangs: who holds what)
 static void *wait_dump_main(void *arg) {
     unsigned iv = (unsigned)(uintptr_t)arg;
     for (;;) {
@@ -1226,9 +1236,9 @@ static void *wait_dump_main(void *arg) {
 }
 
 void kernel_init(void) {
-    if (ENV("LARECOMP_WAIT_DUMP")) {
+    if (ENV("CEUS_WAIT_DUMP")) {
         pthread_t th;
-        pthread_create(&th, NULL, wait_dump_main, (void *)(uintptr_t)atoi(ENV("LARECOMP_WAIT_DUMP")));
+        pthread_create(&th, NULL, wait_dump_main, (void *)(uintptr_t)atoi(ENV("CEUS_WAIT_DUMP")));
         pthread_detach(th);
     }
     // Reserve the heap, alias, stack, and TLS regions.
@@ -1246,7 +1256,7 @@ KEvent *kernel_create_event_pair(uint32_t *w, uint32_t *r) {
     ev->type = KOBJ_EVENT;
     *w = kernel_new_handle(ev);
     *r = kernel_new_handle(ev);
-    if (ENV("LARECOMP_PROF_SVC")) { const char *s = plat_symbol((uint64_t)(uintptr_t)__builtin_return_address(0), NULL); LOG("[evt] hle w=%x r=%x from %s\n", *w, *r, s ? s : "?"); }
+    if (ENV("CEUS_PROF_SVC")) { const char *s = plat_symbol((uint64_t)(uintptr_t)__builtin_return_address(0), NULL); LOG("[evt] hle w=%x r=%x from %s\n", *w, *r, s ? s : "?"); }
     return ev;
 }
 

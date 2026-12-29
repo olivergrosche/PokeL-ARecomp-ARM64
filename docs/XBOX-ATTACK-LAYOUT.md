@@ -2,8 +2,7 @@
 
 ## For players
 
-Install the complete release ZIP, keeping its `zaprompts/` helper next to the
-executable. Import your own game through the normal start screen. Setup generates
+Install Ceus and set up your game in Dittobyte Launcher. Setup generates
 the private Xbox UI resource automatically, even while the option is off.
 There is no extra Python installation, script command, resource download or
 source compilation for this feature.
@@ -24,7 +23,7 @@ claimed to be exhaustively covered.
 
 ## Setup, existing installs and updates
 
-The shipped `zaprompts` program already reads the player's RomFS and contains its
+The shipped `ceusprompts` program already reads the player's RomFS and contains its
 own Python runtime and ooz. The launcher now passes `--xbox-attack-layout` along
 with its existing controller-icon preparation request. It produces:
 
@@ -76,8 +75,8 @@ identical archive. A failed move rolls back the previous copy; if rollback
 itself fails, the private backup is retained and the runtime fails closed.
 No original game file, save, setting or shader cache is overwritten.
 
-Updating only `lasrecomp.exe` is insufficient if `zaprompts` is still an older
-helper. Use the complete release ZIP. Maintainers must rebuild and ship both.
+Updating only `Ceus.exe` is insufficient if `ceusprompts` is still an older
+helper. Update through Dittobyte Launcher. Maintainers must rebuild and ship both.
 
 ## Implementation
 
@@ -103,15 +102,15 @@ and other resource bytes are unchanged.
 metadata format, size limits and checked decoder. It contains no per-game
 addresses and is never generated on the player's machine.
 
-`tools/za/xbox_attack_layout.py` is an importable preparation module bundled by
-`tools/zaprompts.spec`. It uses the helper's existing ONEPACK readers and ooz;
+`tools/ceus/xbox_attack_layout.py` is an importable preparation module bundled by
+`tools/ceusprompts.spec`. It uses the helper's existing ONEPACK readers and ooz;
 it does not read source files or generate C headers. The release script checks
 the frozen helper's capability and includes this document in the ZIP.
 
 ## Maintainer validation
 
 Normal build prerequisites remain unchanged. The release helper is built by
-`tools/za/dist.sh` using the existing pinned Python dependencies. Its internal
+`tools/ceus/dist.sh` using the existing pinned Python dependencies. Its internal
 `--xbox-attack-layout-version` mode checks packaging without game data;
 `--xbox-attack-layout-only` allows an isolated resource smoke test. Neither is
 required of players.
@@ -122,7 +121,7 @@ python -B tools/test_xbox_attack_prepare.py
 python -B tools/test_xbox_attack_launcher.py
 python -B tools/test_settings.py
 python -B tools/test_windows_processes.py
-make -j4 GENOPT='-O1 -DGUEST_VOLATILE' GENARCH=-march=x86-64-v3 build/lasrecomp.exe
+make -j4 GENOPT='-O1 -DGUEST_VOLATILE' GENARCH=-march=x86-64-v3 build/Ceus.exe
 ```
 
 Runtime tests cover all 24 valid face permutations, 1272 invalid combinations,

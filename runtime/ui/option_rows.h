@@ -10,7 +10,7 @@
 
 #ifdef IMGUI_VERSION
 // ImGui::InvisibleButton, but never zero-sized: ImGui asserts on that (imgui_widgets.cpp:791) and the assert stops the
-// program - a window with no size yet, or a pane with no width left, made the start screen's buttons and the option
+// program - a window with no size yet, or a pane with no width left, made buttons and option
 // rows 0 wide in the middle of a game code build (#39, #53, #69). A zero (or NaN) side takes 1 pixel; negative sides
 // keep ImGui's "up to the edge" meaning.
 static inline bool ui_invisible_button(const char *id, ImVec2 size, ImGuiButtonFlags flags = 0) {
@@ -78,7 +78,7 @@ void opt_focus_row(int i);
 bool opt_nav_step(int dir);
 // after a page: true if a focus request is still waiting (the page has no enabled option row); clears it
 bool opt_focus_first_left(void);
-// this frame's page (focus checks, LARECOMP_MENU_FOCUS_LOG): its rows in order, the first enabled one and the focused
+// this frame's page (focus checks, CEUS_MENU_FOCUS_LOG): its rows in order, the first enabled one and the focused
 // one (indices, -1: none); opt_frame_reset clears them before a page is drawn
 int opt_row_count(void);
 const char *opt_row_label(int i);

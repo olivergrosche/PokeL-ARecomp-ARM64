@@ -42,11 +42,11 @@ extern const char *souls_at(int i, int *kind, bool *owned);
 #define HINT_SLOT_Y -67.0f
 static const char *const kTarinHouse = "MarinTarinHouse";
 
-// LARECOMP_HINT_SHEET=1 / 0 forces it on / off (tests)
+// CEUS_HINT_SHEET=1 / 0 forces it on / off (tests)
 static int on = -1;
 bool hint_sheet_on(void) {
     if (on >= 0) return on;
-    const char *e = getenv("LARECOMP_HINT_SHEET");
+    const char *e = getenv("CEUS_HINT_SHEET");
     if (e) return on = atoi(e) != 0;
     on = 0;
     const char *dir = rando_seed_dir();
@@ -288,9 +288,9 @@ static bool request_common_event(Cpu *c, const char *name) {
 
 void hint_sheet_tick(Cpu *c, uint64_t frame) {
     (void)frame;
-    // LARECOMP_HINT_SHOW=<frame>: use the Hint Sheet at that frame (test: no input needed)
+    // CEUS_HINT_SHOW=<frame>: use the Hint Sheet at that frame (test: no input needed)
     static long at = -2;
-    if (at == -2) at = getenv("LARECOMP_HINT_SHOW") ? atol(getenv("LARECOMP_HINT_SHOW")) : -1;
+    if (at == -2) at = getenv("CEUS_HINT_SHOW") ? atol(getenv("CEUS_HINT_SHOW")) : -1;
     if (at >= 0 && (long)frame >= at && game_in_play()) { at = -1; g_pending = 1; }
     if (!g_pending || !game_in_play()) return;
     g_pending = 0;
@@ -318,14 +318,14 @@ RT_ON_RESET(hint_sheet_reset) {  // (seed switch: the next seed may differ)
 // ---- look
 // Is this draw of the bottle's item icon (UI pane matrix in vertex UBO 0, as escape.c's escape_bottle_tint reads it)
 // the Hint Sheet's? Its Items page slot (second of the bottom row) and the X / Y button holding item slot 0xd.
-// LARECOMP_LOG_BOTTLE_PANES=1 logs every bottle icon's position (finding slots).
+// CEUS_LOG_BOTTLE_PANES=1 logs every bottle icon's position (finding slots).
 bool hint_sheet_icon_draw(const float *ui, uint32_t ui_size) {
     if (!ui || ui_size < 24 * 4 || !hint_sheet_on()) return false;
     uint64_t ps = LD64(GA(PLAYER_STATUS_PTR));
     if (!ps || !(LD8(ps + 0xa9) & OWNED_BIT)) return false;
     float x = ui[19], y = ui[23];
     static int logp = -1;
-    if (logp < 0) logp = getenv("LARECOMP_LOG_BOTTLE_PANES") != NULL;
+    if (logp < 0) logp = getenv("CEUS_LOG_BOTTLE_PANES") != NULL;
     if (logp) {
         static uint64_t lf;
         static int n;
@@ -341,12 +341,12 @@ bool hint_sheet_icon_draw(const float *ui, uint32_t ui_size) {
 
 // The tint (renderer ltint: rgb = mix(rgb, t0.rgb * lum^t1.w + t1.rgb * lum, t0.w)) for a bottle-kind draw
 // (texpatch_bottle_kind): 1 = the bottle's icon (here: the Hint Sheet's, the dungeon map's icon drawn in its place),
-// 5 = the dungeon map's model while Tarin hands the Hint Sheet over. LARECOMP_HINT_TINT=<8 floats> (tests).
+// 5 = the dungeon map's model while Tarin hands the Hint Sheet over. CEUS_HINT_TINT=<8 floats> (tests).
 static void sky_blue(float tint[8], bool lit) {
     static float env[8];
     static int have = -1;
     if (have < 0) {
-        const char *e = getenv("LARECOMP_HINT_TINT");
+        const char *e = getenv("CEUS_HINT_TINT");
         have = e && sscanf(e, "%f,%f,%f,%f,%f,%f,%f,%f", &env[0], &env[1], &env[2], &env[3], &env[4], &env[5], &env[6],
                            &env[7]) == 8;
     }

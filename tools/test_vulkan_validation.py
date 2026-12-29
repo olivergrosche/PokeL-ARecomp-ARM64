@@ -60,7 +60,7 @@ static void cleanup(void) { puts("cleanup"); }
 int main(int argc, char **argv) {
     assert(argc==2); scenario=argv[1]; atexit(cleanup);
     create_instance();
-    bool wanted=getenv("LARECOMP_VK_VALIDATION") || getenv("LARECOMP_VK_VALIDATION_STOP");
+    bool wanted=getenv("CEUS_VK_VALIDATION") || getenv("CEUS_VK_VALIDATION_STOP");
     assert(requested_validation==wanted);
     if (!strcmp(scenario,"missing-layer")) assert(instance_calls==2 && !callback_calls);
     else assert(instance_calls==1);
@@ -89,9 +89,9 @@ with tempfile.TemporaryDirectory(prefix='vulkan-validation-',dir=build) as direc
            ('missing-callback','optional',0,''),('missing-callback','strict',1,'required validation callback'),
            ('callback-error','optional',0,''),('callback-error','strict',1,'required validation callback')]
     for scenario,mode,status,diagnostic in cases:
-        env={k:v for k,v in os.environ.items() if k not in ('LARECOMP_VK_VALIDATION','LARECOMP_VK_VALIDATION_STOP')}
-        if mode.startswith('strict'): env['LARECOMP_VK_VALIDATION_STOP']='1'
-        if mode in ('optional','strict'): env['LARECOMP_VK_VALIDATION']='1'
+        env={k:v for k,v in os.environ.items() if k not in ('CEUS_VK_VALIDATION','CEUS_VK_VALIDATION_STOP')}
+        if mode.startswith('strict'): env['CEUS_VK_VALIDATION_STOP']='1'
+        if mode in ('optional','strict'): env['CEUS_VK_VALIDATION']='1'
         run=subprocess.run([str(exe),scenario],env=env,capture_output=True,text=True,timeout=5)
         assert run.returncode==status,(scenario,mode,run)
         assert run.stdout==('' if status else 'completed\ncleanup\n'),(scenario,mode,run)

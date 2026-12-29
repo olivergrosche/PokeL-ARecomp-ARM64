@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Field walkability (LAS Recomp test tool, issue #144): which outdoor logic regions a Field tile can be walked to from.
+"""Field walkability (Ceus test tool, issue #144): which outdoor logic regions a Field tile can be walked to from.
 
 Bushsanity / digsanity give each bush and dig tile the reviewed logic region of its tile (field_regions.py). This
 module is an independent second opinion, from the game's own tile grids (used to build that table):

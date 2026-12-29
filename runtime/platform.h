@@ -31,10 +31,10 @@ int plat_written_pages(uint64_t addr, uint64_t size, uint64_t *pages, int max, u
 // Memory in use (the "[mem]" log line): the process's private commit, and the part of it inside the guest window.
 // False where it isn't measured (macOS, Linux).
 bool plat_mem_usage(uint64_t *process, uint64_t *guest);
-// (profiling, LARECOMP_SAMPLE_EXEC: Windows) the calling thread is the one to sample; a no-op elsewhere
+// (profiling, CEUS_SAMPLE_EXEC: Windows) the calling thread is the one to sample; a no-op elsewhere
 void plat_sample_focus(void);
 #ifdef __linux__
-void plat_write_tracking_off(const char *why);  // tracking off from now on (unless LARECOMP_WRITE_TRACKING=1)
+void plat_write_tracking_off(const char *why);  // tracking off from now on (unless CEUS_WRITE_TRACKING=1)
 #endif
 enum { PLAT_PROT_NONE = 0, PLAT_PROT_READ = 1, PLAT_PROT_RW = 3 };
 // A guest page's state on the host now (committed / resident...), for a GPU fault report; false where not known.
@@ -52,7 +52,7 @@ int plat_cpu_count(void);  // logical cores this process may run on (its affinit
 void plat_thread_guest(int prio);  // a guest thread's host scheduling class from its Switch priority (lower = more urgent)
 uint64_t plat_thread_cpu_ns(void);  // the calling thread's CPU time so far (user + system; diagnostics)
 // The calling thread is one of the frame's critical threads: on Windows, no power throttling (EcoQoS) for it and, on a
-// hybrid CPU, a preference for the performance cores (selected CPU sets; LARECOMP_PCORE=0: off). Elsewhere a no-op.
+// hybrid CPU, a preference for the performance cores (selected CPU sets; CEUS_PCORE=0: off). Elsewhere a no-op.
 enum { PLAT_PERF_GAME, PLAT_PERF_RENDER, PLAT_PERF_VSYNC };
 #ifdef _WIN32
 void plat_thread_perf_core(int role);
@@ -61,7 +61,7 @@ static inline void plat_thread_perf_core(int role) { (void)role; }
 #endif
 
 // ---- process
-void plat_init(void);                                // first thing in main()
+void plat_init(bool headless);                                // first thing in main()
 // The machine, for the log's first "[info]" line (runtime/main.c): nothing that identifies the player (no user name,
 // no paths). Fields left empty / 0 when unknown.
 typedef struct {
@@ -88,6 +88,9 @@ PlatProc plat_spawn(const char *const argv[], const char *log_path, bool append_
 PlatProc plat_spawn_in(const char *const argv[], const char *log_path, bool append_log, const char *cwd);  // (cwd NULL: ours)
 #endif
 int plat_proc_wait(PlatProc p, bool block);  // exit code, or -1 while still running (block = false)
+#ifdef _WIN32
+unsigned long plat_proc_last_exit_code(void);  // (the full exit code / NTSTATUS behind the last wait's capped 255)
+#endif
 #define PLAT_PROC_SIGNALED 256               // + N: ended by signal N instead of exiting (not on Windows)
 void plat_proc_kill(PlatProc p);             // end it and what it started (then it's gone: no wait)
 bool plat_remove_tree(const char *dir);      // rm -rf

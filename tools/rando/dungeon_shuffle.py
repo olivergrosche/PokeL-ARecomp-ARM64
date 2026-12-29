@@ -95,7 +95,7 @@ def plan(cat, level, seed, tries=200000):
 
 if __name__ == '__main__':
     romfs, out, level = sys.argv[1:4]
-    seed = sys.argv[4] if len(sys.argv) > 4 else 'LARecomp'
+    seed = sys.argv[4] if len(sys.argv) > 4 else 'Ceus'
     cat = json.load(open(os.path.join(HERE, 'room_catalog.json')))
     p = plan(cat, level, seed)
     if p is None:

@@ -22,7 +22,6 @@ extern "C" {
 #include "../rando.h"
 #include "../settings.h"
 int game_in_play(void);
-extern int g_start_screen;
 int run_timer_state(uint64_t *us, bool *counting);  // runtime/hle/run_timer.c
 bool inventory_items_page_shown(void);              // inventory_overlay.mm
 int texpatch_ui_rgba_list(const char *const *names, int n, uint8_t **out, int *w, int *h);  // runtime/nvn/texpatch.c
@@ -41,7 +40,7 @@ static bool g_hash_on;
 static int g_hash[5];
 
 static bool hash_wanted(void) {
-    if (g_start_screen || game_in_play() || renderer_present_count() < 30) return false;  // (the title / file select)
+    if (game_in_play() || renderer_present_count() < 30) return false;  // (the title / file select)
     const char *dir = rando_seed_dir();
     if (!dir) return false;
     if (g_hash_seed != dir) {

@@ -353,7 +353,7 @@ def _dgn_map_end(gen, a):
 PATCHES[DGN_MAP_END_SITE] = _dgn_map_end
 
 
-# Debug (LARECOMP_LOG_RESNAME=1): main+0x10def30 builds a resource handle from a name (x2 -> {char *name, ...})
+# Debug (CEUS_LOG_RESNAME=1): main+0x10def30 builds a resource handle from a name (x2 -> {char *name, ...})
 # and looks it up; the generated-dungeon map crash dereferences a handle whose resource wasn't found.
 RES_NAME_SITE = A.RES_NAME_SITE
 
@@ -404,7 +404,7 @@ PATCHES[FRAME_STEPS_SITE] = _frame_steps
 # (16.67 ms x swap interval)); 6 frames all over 90%: one level down the table (f_700107d110), 6 all under 70%: up.
 # GAME_DYNRES_SITE: the enabled byte reads as 0 - no samples, no steps. GAME_DYNRES_INIT_SITE: the set-up reads the
 # boot default as 0 - it starts (and so stays) at level 0, full size. The rest of the frame controller - the 30 fps
-# mode, which reads the same counters - runs as before. LARECOMP_GAME_DYNRES=1 (test): the game's own again.
+# mode, which reads the same counters - runs as before. CEUS_GAME_DYNRES=1 (test): the game's own again.
 GAME_DYNRES_SITE = A.GAME_DYNRES_SITE
 GAME_DYNRES_INIT_SITE = A.GAME_DYNRES_INIT_SITE
 

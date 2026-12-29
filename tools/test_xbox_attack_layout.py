@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT/'tools/za'))
+sys.path.insert(0, str(ROOT/'tools/ceus'))
 import xbox_attack_layout as asset
 
 HARNESS = r'''
@@ -92,6 +92,8 @@ SETTINGS_HARNESS = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include "settings.h"
+int SDL_GetNumLogicalCPUCores(void) { return 8; }
+int SDL_GetSystemRAM(void) { return 16384; }
 bool bind_settings_load(const char *k,const char *v) {(void)k;(void)v;return false;}
 void bind_settings_save(FILE *f) {(void)f;}
 int main(int argc,char **argv) {
@@ -119,7 +121,7 @@ def test_settings(cc,tmp):
                 ini=tmp/'private-test.ini';lines=[f'battle_abxy_position = {bypos}']
                 if value is not None:lines.append(f'xbox_attack_layout = {value}')
                 ini.write_bytes((nl.join(lines)+nl).encode())
-                subprocess.run([str(exe),str(value or 0),str(bypos)],env=dict(os.environ,LARECOMP_SETTINGS=str(ini)),check=True)
+                subprocess.run([str(exe),str(value or 0),str(bypos)],env=dict(os.environ,CEUS_SETTINGS=str(ini)),check=True)
                 saved=ini.read_text()
                 assert f'xbox_attack_layout = {value or 0}\n' in saved
                 assert f'battle_abxy_position = {bypos}\n' in saved

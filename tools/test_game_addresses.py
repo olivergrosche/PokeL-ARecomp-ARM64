@@ -169,7 +169,7 @@ out = native('select', gx)
 assert out[0] == '0' and 'unsupported version' in ' '.join(out), out
 assert native('select', tmp/'missing')[0] == '0'
 
-# Same resource location used by tools/lasgen.spec in the frozen helper.
+# Same resource location used by tools/ceusgen.spec in the frozen helper.
 bundled = tmp/'bundle/runtime/game_addresses'
 bundled.mkdir(parents=True)
 shutil.copyfile(TABLE_DIR/'versions.h', bundled/'versions.h')

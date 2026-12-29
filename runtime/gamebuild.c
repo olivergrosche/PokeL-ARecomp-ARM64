@@ -12,6 +12,9 @@
 #include <signal.h>
 #endif
 
+#include <pthread.h>
+#include <stdarg.h>
+
 #include "gamelib.h"
 #include "paths.h"
 #include "platform.h"
@@ -53,7 +56,7 @@ static void end_all(void) {
 // ARM64 - GameHub's Wine on Android: zig 0.17 opens every path under its current folder relative to that folder's
 // handle, and Wine fails that ("unable to open output directory ...: Unexpected"; the cache likewise, issue #79 on the
 // Steam Deck). Absolute paths open. So there the build's paths are absolute (gamebuild_run) and its tools start in an
-// empty folder of their own, an ancestor of none of them (LOCALAPPDATA\PokeL-ARecomp\cwd).
+// empty folder of their own, an ancestor of none of them (LOCALAPPDATA\Ceus\cwd).
 static char g_spawn_cwd[1100];
 
 static PlatProc spawn(char **argv, const char *log) {
@@ -113,8 +116,8 @@ static void args_free(Args *a) {
 
 // ------------------------------------------------------------------ the tools
 typedef struct {
-    char gen[1100], gen_script[1100];  // generator: lasgen, or (source checkout) the venv's python + tools/gen.py
-    char cc[1100];                     // compiler: zig (as `zig cc`), or LARECOMP_CC / clang
+    char gen[1100], gen_script[1100];  // generator: ceusgen, or (source checkout) the venv's python + tools/gen.py
+    char cc[1100];                     // compiler: zig (as `zig cc`), or CEUS_CC / clang
     bool zig;
     char inc[1100], entry[1100], hle[1100];  // headers the game code includes, tools/gamelib_entry.c, HLE names
 #ifdef _WIN32
@@ -130,13 +133,13 @@ static bool file_exists(const char *p) {
 
 static bool find_tools(Tools *t) {
     memset(t, 0, sizeof *t);
-    const char *e = getenv("LARECOMP_GEN");
+    const char *e = getenv("CEUS_GEN");
     if (e && *e) snprintf(t->gen, sizeof t->gen, "%s", e);
-    else if (!rt_resource("lasgen" SEP "lasgen" PLAT_EXE_SUFFIX, NULL, t->gen, sizeof t->gen) &&
+    else if (!rt_resource("ceusgen" SEP "ceusgen" PLAT_EXE_SUFFIX, NULL, t->gen, sizeof t->gen) &&
              !(rt_resource(NULL, "tools/" PLAT_VENV_PYTHON, t->gen, sizeof t->gen) &&
                rt_resource(NULL, "tools/gen.py", t->gen_script, sizeof t->gen_script)))
         return false;
-    e = getenv("LARECOMP_CC");
+    e = getenv("CEUS_CC");
     if (e && *e) snprintf(t->cc, sizeof t->cc, "%s", e);
     else if (rt_resource("zig" SEP "zig" PLAT_EXE_SUFFIX, NULL, t->cc, sizeof t->cc)) t->zig = true;
 #ifndef _WIN32
@@ -151,8 +154,7 @@ static bool find_tools(Tools *t) {
     if (b > s) s = b;
     if (s) *s = 0;
 #ifdef _WIN32
-    if (!rt_resource("PokeL-ARecomp.dll.a", "build/PokeL-ARecomp.dll.a", t->implib, sizeof t->implib) &&
-        !rt_resource("lasrecomp.dll.a", "build/lasrecomp.dll.a", t->implib, sizeof t->implib)) return false;
+    if (!rt_resource("Ceus.dll.a", "build/Ceus.dll.a", t->implib, sizeof t->implib)) return false;
     t->zig_rt[0] = 0;
     // (zig/rt-v2: the same runtime built for x86-64-v2, for gamelib_old_cpu)
     const char *rsp = gamelib_old_cpu() ? "zig" SEP "rt-v2" SEP "link.rsp" : "zig" SEP "rt" SEP "link.rsp";
@@ -226,9 +228,84 @@ typedef struct {
     char log[1100], out[1100];
     PlatProc p;
     int exit;                // -1 while running
+    bool retried, retry_wait;  // (Windows: ran again once, alone, after ending with nothing written - #45)
+    int idx;                 // its place in gens[] (base address, --hle)
     int files;               // chunk files written so far (complete)
     unsigned long long ci, n;  // functions written / all
 } Gen;
+// One module's generator run (gamebuild_run: every module at once, and a retry alone)
+static PlatProc gen_spawn(const Tools *tl, Gen *g, const char *base, const char *game_dir, const char *main_input) {
+    char nso[1100];
+    snprintf(nso, sizeof nso, "%s" SEP "exefs" SEP "%s", game_dir, g->name);
+    if (!strcmp(g->name, "main")) snprintf(nso, sizeof nso, "%s", main_input);  // (with the code cheats, above)
+    Args a = {0};
+    add(&a, tl->gen);
+    if (tl->gen_script[0]) add(&a, tl->gen_script);
+    add(&a, g->name);
+    add(&a, nso);
+    add(&a, base);
+    add(&a, g->out);
+    if (g->idx == 1) { add(&a, "--hle"); add(&a, tl->hle); }
+    if (GUEST_SHIFT) {  // (rt.h; unshifted: the command line as upstream's)
+        char shift[24];
+        snprintf(shift, sizeof shift, "%lld", (long long)(GUEST_SHIFT));
+        add(&a, "--guest-shift"); add(&a, shift);
+    }
+#ifdef __aarch64__
+    // the guest's FP/SIMD as inline asm: gen.py picks it from the machine it runs on, and the Windows ARM64 release's
+    // generator is the x64 one (emulated there: it would say "c")
+    add(&a, "--simd"); add(&a, "asm");
+#endif
+    PlatProc p = spawn(a.v, g->log);
+    args_free(&a);
+    return p;
+}
+
+// ------------------------------------------------------------------ the live build log (the launcher's "Show log")
+// The last lines of what the build is doing - the generator's progress, each file compiled and how long it took, the
+// outcome - kept here for the start screen to show while it runs (gamebuild_log_text). Also written to the log file.
+#define BLOG_LINES 400
+static char g_blog[BLOG_LINES][200];
+static int g_blog_n, g_blog_head;  // (lines kept, the oldest one's slot)
+static uint64_t g_blog_t0;
+static pthread_mutex_t g_blog_lock = PTHREAD_MUTEX_INITIALIZER;
+static void blog_reset(void) {
+    pthread_mutex_lock(&g_blog_lock);
+    g_blog_n = g_blog_head = 0;
+    g_blog_t0 = plat_now_ns();
+    pthread_mutex_unlock(&g_blog_lock);
+}
+static void blog_add(const char *fmt, ...) {
+    char line[200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    size_t ll = strlen(line);
+    while (ll && (line[ll - 1] == 10 || line[ll - 1] == 13)) line[--ll] = 0;  // (a trailing newline: one line each)
+    pthread_mutex_lock(&g_blog_lock);
+    double s = g_blog_t0 ? (double)(plat_now_ns() - g_blog_t0) / 1e9 : 0;
+    int slot = (g_blog_head + g_blog_n) % BLOG_LINES;
+    if (g_blog_n == BLOG_LINES) g_blog_head = (g_blog_head + 1) % BLOG_LINES; else g_blog_n++;
+    snprintf(g_blog[slot], sizeof g_blog[slot], "%02d:%02d  %s", (int)s / 60, (int)s % 60, line);
+    pthread_mutex_unlock(&g_blog_lock);
+}
+// (to the log file and the live log)
+#define NOTE(...) do { LOG("[gamebuild] " __VA_ARGS__); blog_add(__VA_ARGS__); } while (0)
+
+size_t gamebuild_log_text(char *out, size_t cap) {
+    size_t n = 0;
+    if (!cap) return 0;
+    out[0] = 0;
+    pthread_mutex_lock(&g_blog_lock);
+    for (int i = 0; i < g_blog_n && n + 1 < cap; i++) {
+        int w = snprintf(out + n, cap - n, "%s\n", g_blog[(g_blog_head + i) % BLOG_LINES]);
+        if (w < 0) break;
+        n += (size_t)w < cap - n ? (size_t)w : cap - n - 1;
+    }
+    pthread_mutex_unlock(&g_blog_lock);
+    return n;
+}
 
 static void read_gen_log(Gen *g) {
     FILE *f = fopen(g->log, "rb");
@@ -267,8 +344,8 @@ static void log_tail(const char *path, char *out, size_t n) {  // the last line 
     snprintf(out, n, "%s", nl ? nl + 1 : buf);
 }
 
-// the end of a failed step's log into lasrecomp.log: a frozen generator's last line is only PyInstaller's "unhandled
-// exception" - the Python traceback above it is what tells (players send lasrecomp.log, not .gamebuild/gen_*.log)
+// the end of a failed step's log into Ceus.log: a frozen generator's last line is only PyInstaller's "unhandled
+// exception" - the Python traceback above it is what tells (players send Ceus.log, not .gamebuild/gen_*.log)
 static void log_dump_tail(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return;
@@ -305,8 +382,32 @@ static void helper_failed(const char *what, int r, const char *log, char *why, s
 #endif
     if (!last[0]) {
         snprintf(how, sizeof how, "exit status %d", r);
+#ifdef _WIN32
+        {   // the whole code (plat_proc_wait caps it at 255): a crash's NTSTATUS says what killed it
+            unsigned long code = plat_proc_last_exit_code();
+            const char *meaning = code == 0xC0000005ul ? "access violation"
+                                : code == 0xC0000017ul || code == 0xC000012Dul ? "out of memory (commit limit: page file)"
+                                : code == 0xC0000135ul ? "a DLL it needs is missing"
+                                : code == 0xC0000142ul ? "it couldn't start (DLL initialisation failed)"
+                                : code == 0xC0000409ul ? "stack buffer overrun / fail-fast"
+                                : code == 0xC00000FDul ? "stack overflow"
+                                : code == 0xC0000022ul ? "access denied"
+                                : code == 0xC000013Aul ? "ended by Ctrl+C / closing"
+                                : code == 255 ? "ended with 255 (killed, or an error before it could write)" : "";
+            snprintf(how, sizeof how, "exit code 0x%08lX%s%s", code, meaning[0] ? ": " : "", meaning);
+        }
+        // The generator (a PyInstaller program) ending at once with nothing written: it never got to run - most
+        // often an antivirus blocking ceusgen\ceusgen.exe or its _internal files (issue #45: 3 s, exit 255, empty log).
+        // Said to the player (gamebuild_killed: the start screen shows why).
+        if (!strncmp(what, "generator", 9) && (r == 255 || r == -1)) {
+            snprintf(why, why_size, "The game code generator (ceusgen\\ceusgen.exe) stopped as soon as it started, which is "
+                     "usually an antivirus blocking it. Allow the Ceus folder in your antivirus (or restore "
+                     "ceusgen from its quarantine) and try again.");
+            g_killed = true;
+        }
+#endif
     }
-    LOG("[gamebuild] %s failed: %s%s%s\n", what, how, how[0] && last[0] ? ": " : "", last);
+    NOTE("%s failed: %s%s%s\n", what, how, how[0] && last[0] ? ": " : "", last);
 }
 
 bool gamebuild_killed(void) { return g_killed; }
@@ -315,6 +416,7 @@ bool gamebuild_killed(void) { return g_killed; }
 typedef struct {
     char src[1100], obj[1100], tmp[1100], log[1100], stem[64], source_hash[65];
     unsigned long long bytes;
+    uint64_t started;  // (plat_now_ns at its compile's start: the live log's time per file)
 } Unit;
 
 typedef struct {
@@ -342,21 +444,37 @@ static void add_unit(Units *us, const char *src, const char *work, const char *s
 // 10 minutes alone - 0.7 s at -O0). 166 such files were half the compile time and held the end of the build (the
 // bar standing at ~96%). Those are compiled at -O0: they run once in a while (setup, loading tables), and the game
 // doesn't notice. The few that do run every frame are listed (HOT_GIANTS, found with the sampling profiler over a
-// recorded play: ~3x slower at -O0) and stay at -O1. LARECOMP_GAMEBUILD_GIANT=<instructions> (0: none) for tests.
+// recorded play: ~3x slower at -O0) and stay at -O1. CEUS_GAMEBUILD_GIANT=<instructions> (0: none) for tests.
 #define GIANT_INSNS 1000
 static const char *const HOT_GIANTS[] = {
     // Pokémon Z-A 2.0.0 (a recorded 7-minute play: city, Pokémon Center, menus); other builds: all at -O0, slower
     "f_70000064b0", "f_700001ee3c", "f_7000028b70", "f_7000035f20", "f_7000048720", "f_700009f010",
     "f_700012ee50", "f_70002182f0", "f_700021bb80", "f_7000435b10", "f_7000b11660", "f_7000da8320",
     "f_7000e74fb0", "f_7000f15740", "f_7001810840", "f_7001835870", "f_7001b51e18",
+    // Pokémon Legends: Arceus 1.1.1 (issue #10): stack samples of the game thread over a Jubilife / field play, the
+    // giants among the hottest leaves. f_7002fd9e98 alone was 5.9% of the game's samples, these together ~15%, all at
+    // -O0 (~40% of their instructions stack spills). At -O1 on a Xeon E5-2650 v4 (2.2 GHz) they compile in 5-124 s
+    // each; the remaining hot giants (f_70024ee204, f_7002fb006c, f_7002f64c70: 0.1% each, up to 250 s) stay at -O0.
+    "f_7002fd9e98", "f_7002e6776c", "f_7002f1fa10", "f_700007f0d0", "f_70000abf20", "f_7002ecf6c4",
+    "f_7002cdfb14", "f_7002f683d8", "f_7002fad530", "f_70000766f0",
 };
 
-static bool cold_giant(const char *src) {
+// (HOT_GIANTS has the unshifted names; a build with GUEST_SHIFT, rt.h, calls the same function f_<addr + shift>)
+static bool hot_giant(const char *name) {
+    char plain[64];
+    snprintf(plain, sizeof plain, "f_%llx", strtoull(name + 2, NULL, 16) - GSHIFT);
+    for (size_t i = 0; i < sizeof HOT_GIANTS / sizeof HOT_GIANTS[0]; i++)
+        if (!strcmp(plain, HOT_GIANTS[i])) return true;
+    return false;
+}
+
+// 0: an ordinary file, 1: a giant compiled at -O0, 2: a hot giant (HOT_GIANTS) kept at -O1
+static int giant_kind(const char *src) {
     static long limit = -2;
-    if (limit == -2) limit = getenv("LARECOMP_GAMEBUILD_GIANT") ? atol(getenv("LARECOMP_GAMEBUILD_GIANT")) : GIANT_INSNS;
-    if (limit <= 0) return false;
+    if (limit == -2) limit = getenv("CEUS_GAMEBUILD_GIANT") ? atol(getenv("CEUS_GAMEBUILD_GIANT")) : GIANT_INSNS;
+    if (limit <= 0) return 0;
     FILE *f = fopen(src, "rb");
-    if (!f) return false;
+    if (!f) return 0;
     char line[512], name[64] = "";
     long labels = 0;
     int defs = 0;
@@ -368,10 +486,23 @@ static bool cold_giant(const char *src) {
         }
     }
     fclose(f);
-    if (defs != 1 || labels <= limit) return false;
-    for (size_t i = 0; i < sizeof HOT_GIANTS / sizeof HOT_GIANTS[0]; i++)
-        if (!strcmp(name, HOT_GIANTS[i])) return false;
-    return true;
+    if (defs == 1 && hot_giant(name)) return 2;  // (also just under the limit: it can move with the code cheats)
+    return defs == 1 && labels > limit ? 1 : 0;
+}
+static bool cold_giant(const char *src) { return giant_kind(src) == 1; }
+// The cache receipt's variant for a unit (build_cache_object): a hot giant's object compiled at -O0 by an older build
+// (before it was listed) doesn't validate and is compiled again at -O1.
+// Only the file's first function is looked at (a giant has its file to itself), so the cached files of a build aren't
+// all read through again.
+static const char *unit_variant(const char *src) {
+    FILE *f = fopen(src, "rb");
+    if (!f) return "";
+    char line[512], name[64] = "";
+    for (int n = 0; n < 4000 && fgets(line, sizeof line, f); n++)  // (past its callees' prototypes)
+        if (!strncmp(line, "void f_", 7) && strstr(line, "(Cpu *c) {")) { sscanf(line + 5, "%63[^(]", name); break; }
+    fclose(f);
+    if (name[0] && hot_giant(name)) return "+hot";
+    return "";
 }
 
 // The flags the game code was built with (GAMELIB_CFLAGS, part of its id). zig cc reads -march=<cpu> with its own CPU
@@ -434,6 +565,8 @@ static PlatProc start_compile(const Tools *t, const Unit *u) {
 // ------------------------------------------------------------------ the build
 bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size_t why_size) {
     uint64_t t0 = plat_now_ns();
+    blog_reset();
+    blog_add("Build started");
     static bool registered;
     if (!registered) registered = true, atexit(end_all);
     g_killed = false;
@@ -442,20 +575,21 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     const char *la = getenv("LOCALAPPDATA");
     if (_fullpath(game_abs, game_dir, sizeof game_abs) && la && *la) {
         game_dir = game_abs;
-        snprintf(g_spawn_cwd, sizeof g_spawn_cwd, "%s\\PokeL-ARecomp", la);
+        snprintf(g_spawn_cwd, sizeof g_spawn_cwd, "%s\\Ceus", la);
         mkdir(g_spawn_cwd, 0755);
-        snprintf(g_spawn_cwd, sizeof g_spawn_cwd, "%s\\PokeL-ARecomp\\cwd", la);
+        snprintf(g_spawn_cwd, sizeof g_spawn_cwd, "%s\\Ceus\\cwd", la);
         mkdir(g_spawn_cwd, 0755);
         LOG("[gamebuild] tools start in %s, game files %s\n", g_spawn_cwd, game_dir);
     }
 #endif
-    if (!gamelib_full_id(game_dir, g_full_id, sizeof g_full_id)) {
+    extern bool gamelib_want_id(const char *game_dir, char *out, size_t size);  // (runtime/gamelib.c: with the code cheats)
+    if (!gamelib_want_id(game_dir, g_full_id, sizeof g_full_id)) {
         snprintf(why, why_size, "the game files' exefs/main is missing or unreadable");
         return false;
     }
     Tools t;
     if (!find_tools(&t)) {
-        snprintf(why, why_size, "the game code builder is missing from this copy of PokeL-ARecomp");
+        snprintf(why, why_size, "the game code builder is missing from this copy of Ceus");
         return false;
     }
     char work[1100], tmp[1100];
@@ -463,6 +597,22 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     snprintf(tmp, sizeof tmp, "%s" SEP "%s.tmp", work, GAMELIB_NAME);
     char input_paths[8][1100], spec[4096];
     snprintf(input_paths[0], sizeof input_paths[0], "%s" SEP "exefs" SEP "main", game_dir);
+    {   // the code cheats (runtime/ceus_cheats.c) built in: the generator lifts a copy of exefs/main with their writes
+        extern bool ceus_cheats_code_active(void);
+        extern bool ceus_cheats_patch_nso(const char *src, const char *dst);
+        // (next to .gamebuild, not in it: build_cache_open empties .gamebuild on a first build and whenever the inputs'
+        // identity changes - which turning a code cheat on does - so the patched copy written there was deleted
+        // before the build read it: "cannot make canonical path ... main_cheats", the game never built, issue #36).
+        // Named "main" in a folder of its own: the generator reads the game's build ID from the file "main" next to the
+        // module it lifts (tools/gen.py) - a ".main_cheats" next to nothing called main failed with "No such file
+        // ... extracted\main". The copy keeps the original header, build ID included.
+        char dir[1100], patched[1100];
+        snprintf(dir, sizeof dir, "%s" SEP ".cheats", game_dir);
+        snprintf(patched, sizeof patched, "%s" SEP "main", dir);
+        if (ceus_cheats_code_active()) mkdir(dir, 0755);
+        if (ceus_cheats_code_active() && ceus_cheats_patch_nso(input_paths[0], patched))
+            snprintf(input_paths[0], sizeof input_paths[0], "%s", patched);
+    }
     snprintf(input_paths[1], sizeof input_paths[1], "%s" SEP "exefs" SEP "sdk", game_dir);
     // subsdkN: only some games have them (Pokémon Legends Arceus: subsdk0, subsdk1), numbered from 0 without gaps as the
     // loader reads them (runtime/loader.c), each generated at its load address (SUBSDK_BASE + N * SUBSDK_STEP)
@@ -518,13 +668,13 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         // goes to the Wine prefix's own LOCALAPPDATA (Clear doesn't reach it: the runtime there is built ahead anyway)
         const char *la = getenv("LOCALAPPDATA");
         if (la && *la) {
-            snprintf(zc, sizeof zc, "%s\\PokeL-ARecomp", la);
+            snprintf(zc, sizeof zc, "%s\\Ceus", la);
             mkdir(zc, 0755);
-            snprintf(zc, sizeof zc, "%s\\PokeL-ARecomp\\zig-cache", la);
+            snprintf(zc, sizeof zc, "%s\\Ceus\\zig-cache", la);
             mkdir(zc, 0755);
         }
 #endif
-        const char *zo = getenv("LARECOMP_ZIG_CACHE");  // (another folder for zig's caches)
+        const char *zo = getenv("CEUS_ZIG_CACHE");  // (another folder for zig's caches)
         if (zo && *zo) strlcpy(zc, zo, sizeof zc);
         LOG("[gamebuild] zig cache %s\n", zc);
 #ifdef _WIN32
@@ -535,9 +685,9 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         setenv("ZIG_LOCAL_CACHE_DIR", zc, 1);
 #endif
     }
-    LOG("[gamebuild] generator %s%s%s, compiler %s%s, %d jobs\n", t.gen, t.gen_script[0] ? " " : "", t.gen_script,
+    NOTE("generator %s%s%s, compiler %s%s, %d jobs\n", t.gen, t.gen_script[0] ? " " : "", t.gen_script,
         t.cc, t.zig ? " cc" : "", o->jobs);
-    if (gamelib_old_cpu()) LOG("[gamebuild] CPU without AVX2 / FMA / BMI2: built for x86-64-v2\n");
+    if (gamelib_old_cpu()) NOTE("CPU without AVX2 / FMA / BMI2: built for x86-64-v2\n");
 
     // 1. the generator, every module at once; their finished files are compiled while it goes on
     Gen gens[4] = {{.name = "main"}, {.name = "sdk"}, {.name = "subsdk0"}, {.name = "subsdk1"}};
@@ -556,27 +706,11 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         snprintf(g->out, sizeof g->out, "%s" SEP "%s", work, g->name);
         if (build_cache_generation(cache, g->name, &g->files)) {
             g->exit = 0;
-            LOG("[gamebuild] reused generated %s: %d chunks\n", g->name, g->files);
+            NOTE("reused generated %s: %d chunks\n", g->name, g->files);
             continue;
         }
-        char nso[1100];
-        snprintf(nso, sizeof nso, "%s" SEP "exefs" SEP "%s", game_dir, g->name);
-        Args a = {0};
-        add(&a, t.gen);
-        if (t.gen_script[0]) add(&a, t.gen_script);
-        add(&a, g->name);
-        add(&a, nso);
-        add(&a, base[i]);
-        add(&a, g->out);
-        if (i == 1) { add(&a, "--hle"); add(&a, t.hle); }
-        if (GUEST_SHIFT) { add(&a, "--guest-shift"); add(&a, shift); }  // (unshifted: the command line as upstream's)
-#ifdef __aarch64__
-        // the guest's FP/SIMD as inline asm, as the dev build's generated code: gen.py picks it from the machine it runs
-        // on, and the Windows ARM64 release's lasgen is the x64 one (emulated there: it would say "c")
-        add(&a, "--simd"); add(&a, "asm");
-#endif
-        g->p = spawn(a.v, g->log);
-        args_free(&a);
+        g->idx = i;
+        g->p = gen_spawn(&t, g, base[i], game_dir, input_paths[0]);
         if (!g->p) { snprintf(why, why_size, "the game code builder didn't start"); ok = false; }
     }
 
@@ -602,12 +736,41 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         unsigned long long written = 0;
         for (int i = 0; i < nmods; i++) {
             Gen *g = &gens[i];
-            if (g->exit < 0) {
+            if (g->retry_wait) {  // (the retry below: once the other modules' generators are done, alone)
+                bool others = false;
+                for (int k = 0; k < nmods; k++) others |= k != i && gens[k].exit < 0 && !gens[k].retry_wait;
+                if (!others) {
+                    g->retry_wait = false;
+                    NOTE("generator (%s): running it again, alone\n", g->name);
+                    g->p = gen_spawn(&t, g, base[i], game_dir, input_paths[0]);
+                    if (!g->p) { snprintf(why, why_size, "the game code builder didn't start"); ok = false; g->exit = 255; }
+                }
+            } else if (g->exit < 0) {
                 read_gen_log(g);
                 int r = finished(g->p);
                 if (r >= 0) {
                     g->exit = r;
                     read_gen_log(g);
+                    struct stat ls;
+                    // Windows: ended at once with nothing written (#45: exit 255, an empty log - an antivirus scan of a
+                    // new program, or four generators at once on a PC short of memory): once more, alone, before
+                    // failing the build. The first run's ending is logged.
+                    bool silent = r != 0 && !g->files && (stat(g->log, &ls) != 0 || ls.st_size == 0);
+#ifndef _WIN32
+                    silent = false;
+#endif
+                    if (silent && !g->retried) {
+                        char what[64], w2[512] = "";
+                        snprintf(what, sizeof what, "generator (%s)", g->name);
+                        bool killed = g_killed;  // (not the build's end yet: the retry decides)
+                        helper_failed(what, r, g->log, w2, sizeof w2);
+                        g_killed = killed;
+                        g->retried = g->retry_wait = true;
+                        g->exit = -1;
+                        g->p = 0;
+                        gens_done = false;
+                        continue;
+                    }
                     if (r != 0) {
                         char what[64];
                         snprintf(what, sizeof what, "generator (%s)", g->name);
@@ -634,6 +797,15 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
                 add_unit(&units, src, work, stem);
                 tables[i] = true;
             }
+            {   // (the live log: each module's generator every 10%)
+                static int last_dec[4] = {-1, -1, -1, -1};
+                if (!queued[i] && !g->ci) last_dec[i] = -1;
+                int dec = g->exit == 0 ? 10 : g->n ? (int)(10 * g->ci / g->n) : -1;
+                if (dec > last_dec[i]) {
+                    last_dec[i] = dec;
+                    if (dec >= 0) blog_add("generator %s: %d%% (%d files of C so far)", g->name, dec * 10, g->files);
+                }
+            }
             // (main half the generator's share, the rest split among the others: main is most of its time)
             double w = i == 0 ? 0.5 : 0.5 / (nmods - 1);
             gen_frac += g->exit == 0 ? w : g->n ? w * (double)g->ci / (double)g->n : 0;
@@ -644,11 +816,13 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         // compiles
         while (nrun < jobs && next < units.n) {
             Unit *u = &units.u[next];
-            int cached = build_cache_object(cache, u->stem, u->src, u->source_hash);
+            int cached = build_cache_object(cache, u->stem, u->src, unit_variant(u->src), u->source_hash);
             if (cached < 0) { snprintf(why, why_size, "A generated source file is missing or unreadable."); ok = false; break; }
             if (cached && next != 0) { done_bytes += u->bytes; ++reused; ++next; continue; }
             PlatProc p = start_compile(&t, &units.u[next]);
             if (!p) { snprintf(why, why_size, "the compiler didn't start"); ok = false; break; }
+            u->started = plat_now_ns();
+            blog_add("compiling %s (%llu KB)%s", u->stem, u->bytes / 1024, cold_giant(u->src) ? " - big function, -O0" : *unit_variant(u->src) ? " - big hot function, optimised" : "");
             run[nrun].p = p, run[nrun].unit = next++;
             nrun++;
         }
@@ -663,10 +837,12 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
                 snprintf(why, why_size, "the game code didn't compile");
                 helper_failed(what, r, u->log, why, why_size);
                 ok = false;
-            } else if (!build_cache_save_object(cache, u->stem, u->src, u->source_hash, why, why_size)) {
+            } else if (!build_cache_save_object(cache, u->stem, u->src, unit_variant(u->src), u->source_hash, why, why_size)) {
                 ok = false;
             } else {
                 ++compiled;
+                double el = (double)(plat_now_ns() - u->started) / 1e9;
+                if (el >= 20) blog_add("  %s done in %.0f s", u->stem, el);  // (the slow ones: the rest would flood it)
             }
             done_bytes += u->bytes;
             run[k--] = run[--nrun];
@@ -742,11 +918,11 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
             sleep_ms(50);
         }
         if (r == 130) {
-            LOG("[gamebuild] linking cancelled\n");
+            NOTE("linking cancelled\n");
             snprintf(why, why_size, "Compilation cancelled. Completed files are kept for Resume.");
             ok = false;
         } else if (!p) {
-            LOG("[gamebuild] linking failed: the linker didn't start\n");
+            NOTE("linking failed: the linker didn't start\n");
             snprintf(why, why_size, "the game code didn't link");
             ok = false;
         } else if (r != 0) {
@@ -760,8 +936,8 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     if (!ok && !cancelled) build_cache_failed(cache);
     free(units.u);
     build_cache_close(cache);
-    LOG("[gamebuild] reused %d objects, compiled %d objects\n", reused, compiled);
-    LOG("[gamebuild] %s in %.0fs\n", ok ? "done" : cancelled ? "cancelled" : "failed", (double)(plat_now_ns() - t0) / 1e9);
+    NOTE("reused %d objects, compiled %d objects\n", reused, compiled);
+    NOTE("%s in %.0fs\n", ok ? "done" : cancelled ? "cancelled" : "failed", (double)(plat_now_ns() - t0) / 1e9);
     if (ok && o->progress) o->progress(1, "Finishing...");
     return ok;
 }

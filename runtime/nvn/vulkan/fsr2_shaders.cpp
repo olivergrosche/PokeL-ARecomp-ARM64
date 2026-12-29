@@ -159,7 +159,7 @@ extern "C" Fsr2ShaderBlobVK fsr2GetPermutationBlobByIndexVK(FfxFsr2Pass pass, ui
             b->spv.assign((const uint32_t *)shaderc_result_get_bytes(r), (const uint32_t *)shaderc_result_get_bytes(r) + bytes / 4);
             spv_reflect(*b);
             cache.push_back(b);
-            if (getenv("LARECOMP_FSR2_REFLECT"))
+            if (getenv("CEUS_FSR2_REFLECT"))
                 for (int k = 0; k < 3; k++)
                     for (size_t i = 0; i < b->names[k].size(); i++) LOG("[fsr2]   %c %u %s\n", "sic"[k], b->bindings[k][i], b->names[k][i].c_str());
             LOG("[fsr2] %s (options %#x): %zu bytes, %zu storage / %zu sampled images, %zu buffers\n", file, options, bytes,

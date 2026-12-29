@@ -2,7 +2,7 @@
 # Dynamic resolution measurement: one muted run through outdoor areas with Dynamic on, walking back and forth in each
 # (9 warps, 30 s apart, ~5.5 min), then the summary (tools/dynres_log.py): render-scale changes, hitches, fps.
 #   tools/dynres_run.sh <binary> <tag> [window WxH] [extra settings lines...]   (log: build/dyn_<tag>/run.log)
-# e.g. tools/dynres_run.sh build/lasrecomp after 7680x4320 "antialias = smaa". LARECOMP_HIDDEN=1 for a window larger
+# e.g. tools/dynres_run.sh build/ceus after 7680x4320 "antialias = smaa". CEUS_HIDDEN=1 for a window larger
 # than the screen (the drawable keeps its size). SAVE_FROM: the save_0 folder to start from (a scratch copy is played).
 # Timing-sensitive: nothing else should use the GPU meanwhile.
 cd "$(dirname "$0")/.."
@@ -22,10 +22,10 @@ for i in "${!ROOMS[@]}"; do
         b=$((f + 200 + k * 260)); IN+="$b:STICK_LEFT:80,$((b + 90)):STICK_RIGHT:80,$((b + 180)):STICK_UP:35,$((b + 220)):STICK_DOWN:35,"
     done
 done
-export LARECOMP_SETTINGS=$O/settings.ini LARECOMP_SAVE_DIR=$O/save LARECOMP_NO_AUDIO=1 LARECOMP_NO_MOVIE_AUDIO=1 \
-    LARECOMP_NO_LAUNCHER=1 LARECOMP_INPUT="${IN%,}" LARECOMP_WARP_ON_LOAD="Field:${ROOMS[0]}" LARECOMP_WARP_AT="${AT%,}" \
-    LARECOMP_WINDOW=$WIN LARECOMP_LOG_HITCH_MS=40 LARECOMP_FPS_INTERVAL=1 LARECOMP_LOG_DYNRES=1 \
-    LARECOMP_WINDOW_SHOT=$((START + ${#ROOMS[@]} * STEP)) LARECOMP_EXIT_AFTER_SHOT=1
+export CEUS_SETTINGS=$O/settings.ini CEUS_SAVE_DIR=$O/save CEUS_NO_AUDIO=1 CEUS_NO_MOVIE_AUDIO=1 \
+    CEUS_NO_LAUNCHER=1 CEUS_INPUT="${IN%,}" CEUS_WARP_ON_LOAD="Field:${ROOMS[0]}" CEUS_WARP_AT="${AT%,}" \
+    CEUS_WINDOW=$WIN CEUS_LOG_HITCH_MS=40 CEUS_FPS_INTERVAL=1 CEUS_LOG_DYNRES=1 \
+    CEUS_WINDOW_SHOT=$((START + ${#ROOMS[@]} * STEP)) CEUS_EXIT_AFTER_SHOT=1
 [ "$(uname)" = Darwin ] && . tools/game_slot.sh  # (waits for 10 GB free)
 "$BIN" extracted > "$O/run.log" 2>&1 &
 PID=$!

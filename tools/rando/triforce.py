@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Triforce hunt (LAS Recomp randomizer option "Triforce hunt", request keys triforce-hunt / triforce-extra).
+"""Triforce hunt (Ceus randomizer option "Triforce hunt", request keys triforce-hunt / triforce-extra).
 
 The seed's goal is N Triforce pieces; the last one ends the game. Pieces placed = needed + extra (rounded up).
   pool      the pieces replace filler left after the vanilla locations took theirs (rupees, then traps, low-value refills

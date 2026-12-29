@@ -12,7 +12,7 @@
 //    a new pick of its own (type and parameters).
 // A dungeon, house or cave makes all its actors as Link enters it, the overworld as its areas load: enemies change
 // with each visit there and whenever the game makes an enemy again.
-// LARECOMP_ENEMY_RANDOM=0 turns it off (the seed's own roll), LARECOMP_ENEMY_RANDOM_SEED=<n> makes the rolls repeatable.
+// CEUS_ENEMY_RANDOM=0 turns it off (the seed's own roll), CEUS_ENEMY_RANDOM_SEED=<n> makes the rolls repeatable.
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -128,8 +128,8 @@ static void load(void) {
     g_loaded = 1;
     if (!dir) return;
     strlcpy(g_dir, dir, sizeof g_dir);
-    const char *e = ENV("LARECOMP_ENEMY_RANDOM");
-    if (e && !strcmp(e, "0")) { LOG("[enemyrand] off (LARECOMP_ENEMY_RANDOM=0)\n"); return; }
+    const char *e = ENV("CEUS_ENEMY_RANDOM");
+    if (e && !strcmp(e, "0")) { LOG("[enemyrand] off (CEUS_ENEMY_RANDOM=0)\n"); return; }
     char p[600];
     snprintf(p, sizeof p, "%s/enemies_random.tsv", dir);
     FILE *f = fopen(p, "r");
@@ -217,7 +217,7 @@ static void load(void) {
                 g_slots[rf->first + si].key = 0;
         if (fd >= 0) close(fd);
     }
-    const char *sd = ENV("LARECOMP_ENEMY_RANDOM_SEED");
+    const char *sd = ENV("CEUS_ENEMY_RANDOM_SEED");
     g_rng = sd ? strtoull(sd, NULL, 0) : ((uint64_t)time(NULL) << 20) ^ (uint64_t)(uintptr_t)&g_rng ^ (uint64_t)getpid();
     LOG("[enemyrand] Random mode: %d enemies in %d room files re-rolled at every load (%d enemy kinds)\n", g_nslots,
         g_nfiles, g_nenemy);
@@ -342,7 +342,7 @@ static void roll(RFile *rf, int fd, const char *why) {
         s->fresh = 1;
         if (ll < (int)sizeof log - 32) ll += snprintf(log + ll, sizeof log - (size_t)ll, " %#x>%#x", s->vtype, rec_type(s));
     }
-    if (ENV("LARECOMP_ENEMY_RANDOM_QUIET") == NULL) LOG("%s\n", log);
+    if (ENV("CEUS_ENEMY_RANDOM_QUIET") == NULL) LOG("%s\n", log);
 }
 
 // One actor of a room made again: a new pick for it alone, under the room's restrictions as enemies.py has them at
@@ -368,7 +368,7 @@ static void roll_one(RFile *rf, int k, int fd) {
     }
     int was = rec_type(s);
     apply_pick(s, seed, pick_for(s, restr, &nr));
-    if (ENV("LARECOMP_ENEMY_RANDOM_QUIET") == NULL)
+    if (ENV("CEUS_ENEMY_RANDOM_QUIET") == NULL)
         LOG("[enemyrand] f%llu spawn %s #%d: %#x>%#x (was %#x)\n", (unsigned long long)renderer_present_count(), base(rf),
             k, s->vtype, rec_type(s), was);
 }

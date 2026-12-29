@@ -128,7 +128,7 @@ static void base_open(void) {
     } else {
         snprintf(path, sizeof path, "%s.bin", g_romfs_dir);  // (an older version's image)
         g_base_fd = open(path, O_RDONLY);
-        if (g_base_fd < 0) FATAL("cannot read the game data in %s %s(set up the game files on the start screen)\n",
+        if (g_base_fd < 0) FATAL("cannot read the game data in %s %s(set up the game files in Dittobyte Launcher)\n",
                                  g_romfs_dir, why);
     }
     g_base_open = true;
@@ -235,11 +235,14 @@ static int rom_cmp(const void *a, const void *b) {
 static void rom_dir_path(const uint8_t *dmeta, uint32_t dsize, uint32_t dir, char *out, size_t cap) {
     char parts[16][256];
     int n = 0;
-    while (dir != 0 && dir < dsize && n < 16) {  // root (offset 0) has an empty name
+    // (every read inside the table: a damaged or crafted romfs.bin - an entry near its end, a name length past it - read
+    // beyond the copy of the directory table before)
+    while (dir != 0 && dsize >= 0x18 && dir <= dsize - 0x18 && n < 16) {  // root (offset 0) has an empty name
         uint32_t parent, namelen;
         memcpy(&parent, dmeta + dir, 4);
         memcpy(&namelen, dmeta + dir + 0x14, 4);
         if (namelen > 255) namelen = 255;
+        if (namelen > dsize - dir - 0x18) namelen = dsize - dir - 0x18;
         memcpy(parts[n], dmeta + dir + 0x18, namelen);
         parts[n][namelen] = 0;
         n++;
@@ -357,9 +360,15 @@ static void layer_init(void) {
     char names[15][256];
     int n = 0;
     settings_load();  // (the start screen's Mods page: mods_off, mods_order)
+    char off_list[512] = "";  // (the summary line below: bug reports show at once which mods were on)
     for (struct dirent *e; (e = readdir(d)) && n < 15;) {
         if (e->d_name[0] == '.' || e->d_name[0] == '_') continue;
-        if (settings_list_has(g_settings.mods_off, e->d_name)) { LOG("[fs] mod %s: off\n", e->d_name); continue; }
+        if (settings_list_has(g_settings.mods_off, e->d_name)) {
+            LOG("[fs] mod %s: off\n", e->d_name);
+            size_t l = strlen(off_list);
+            snprintf(off_list + l, sizeof off_list - l, "%s%s", l ? ", " : "", e->d_name);
+            continue;
+        }
         char p[1100];
         struct stat sb;
         snprintf(p, sizeof p, "mods/%s/romfs", e->d_name);
@@ -367,19 +376,24 @@ static void layer_init(void) {
     }
     closedir(d);
     qsort(names, n, sizeof *names, mod_cmp);
+    char on_list[1024] = "";
     for (int i = 0; i < n; i++) {
         snprintf(layer_root[nlayers++], sizeof *layer_root, "mods/%s/romfs", names[i]);
         LOG("[fs] mod: %s\n", names[i]);
+        size_t l = strlen(on_list);
+        snprintf(on_list + l, sizeof on_list - l, "%s%s", l ? ", " : "", names[i]);
     }
+    // (one line, copied into a bug report's system.txt: runtime/crash_report.c)
+    LOG("[mods] on: %s%s%s\n", n ? on_list : "none", off_list[0] ? " | off: " : "", off_list);
 }
 
 // Each layer's regular files (relative paths, sorted), walked once: layer_file looks there instead of a stat per romfs
 // file and layer - 19095 files in Pokémon Legends Arceus, a few ms each through Wine + Android's FUSE (GameHub: an 80 s
 // black screen at boot behind the controller prompts overlay alone), microseconds on a PC either way. Case-insensitive
-// on Windows, as stat there. LARECOMP_FS_LAYER_STAT=1: a stat per file, as before.
+// on Windows, as stat there. CEUS_FS_LAYER_STAT=1: a stat per file, as before.
 static char **lidx[32];
 static int lidx_n[32], lidx_cap[32];
-static int lidx_built = -1;  // -1 not yet, 0 off (LARECOMP_FS_LAYER_STAT), 1 built
+static int lidx_built = -1;  // -1 not yet, 0 off (CEUS_FS_LAYER_STAT), 1 built
 RT_ON_RESET(layer_index_reset) {
     for (int i = 0; i < 32; i++) {
         for (int j = 0; j < lidx_n[i]; j++) free(lidx[i][j]);
@@ -422,7 +436,7 @@ static bool layer_file(const char *path, char *out, size_t cap) {
     layer_init();
     if (trinity && !strcmp(path, "arc/data.trpfd")) return false;
     if (lidx_built < 0) {
-        const char *e = getenv("LARECOMP_FS_LAYER_STAT");
+        const char *e = getenv("CEUS_FS_LAYER_STAT");
         lidx_built = !(e && *e && atoi(e));
         for (int i = 0; lidx_built && i < nlayers; i++) {
             lidx_walk(i, "");
@@ -693,7 +707,7 @@ static void trpfd_unlist(const uint8_t *fmeta, uint64_t foff, uint64_t fsz) {
 }
 
 // Button prompts (runtime/hle/pl.c pl_prompt_set): textures/prompts/<style>/romfs.patch, made by
-// tools/za/prompt_textures.py - Pokémon Z-A's icon fonts relabelled, in their pack rebuilt to the same size. "ZAROMFS2",
+// tools/ceus/prompt_textures.py - Pokémon Z-A's icon fonts relabelled, in their pack rebuilt to the same size. "ZAROMFS2",
 // a u32 count, then records (u8 kind = 0, u16 path length, path, u64 offset, u64 length, u64 FNV-1a 64 of the bytes
 // replaced, data): the bytes replace those at that offset in that RomFS file - only when the file has the bytes the
 // record was made for (one patch file covers several game versions; another version's records are left out).
@@ -754,8 +768,14 @@ static void rom_index(void) {
     // header: size, dir hash (off,size), dir meta (off,size), file hash (off,size), file meta (off,size), data off
     uint64_t doff = h[3], dsz = h[4], foff = h[7], fsz = h[8];
     rom_data_off = h[9];
-    uint8_t *dmeta = malloc(dsz), *fmeta = malloc(fsz);
-    if (base_pread(dmeta, dsz, doff) != (ssize_t)dsz || base_pread(fmeta, fsz, foff) != (ssize_t)fsz) return;
+    // (sizes from the file's own header: a damaged one asking for GBs fails the allocation instead of reading into NULL)
+    uint8_t *dmeta = dsz <= (256u << 20) ? malloc(dsz) : NULL, *fmeta = fsz <= (256u << 20) ? malloc(fsz) : NULL;
+    if (!dmeta || !fmeta || base_pread(dmeta, dsz, doff) != (ssize_t)dsz || base_pread(fmeta, fsz, foff) != (ssize_t)fsz) {
+        LOG("[fs] romfs.bin: unreadable directory / file tables (dir %llu bytes, files %llu bytes)\n",
+            (unsigned long long)dsz, (unsigned long long)fsz);
+        free(dmeta); free(fmeta);
+        return;
+    }
     int cap = 4096;
     rom_files = malloc(sizeof(RomFile) * cap);
     for (uint64_t o = 0; o + 0x20 <= fsz;) {
@@ -768,6 +788,7 @@ static void rom_index(void) {
         char dir[1024], name[256];
         rom_dir_path(dmeta, (uint32_t)dsz, parent, dir, sizeof dir);
         uint32_t nl = namelen > 255 ? 255 : namelen;
+        if (nl > fsz - o - 0x20) nl = (uint32_t)(fsz - o - 0x20);  // (a name past the table's end: cut at it)
         memcpy(name, fmeta + o + 0x20, nl);
         name[nl] = 0;
         if (rom_nfiles == cap) { cap *= 2; rom_files = realloc(rom_files, sizeof(RomFile) * cap); }
@@ -860,7 +881,8 @@ static void *mem_find(const void *buf, size_t blen, const void *pat, size_t plen
     return NULL;
 }
 
-static void pla_patch_field_cfg_range(uint8_t *dst, uint64_t size, uint64_t off, uint64_t f_start, uint64_t f_size) {
+static bool g_field_cfg_skip_log;
+static void ceus_patch_field_cfg_range(uint8_t *dst, uint64_t size, uint64_t off, uint64_t f_start, uint64_t f_size) {
     if (!f_start || !f_size) return;
     if (off + size <= f_start || off >= f_start + f_size) return;
 
@@ -874,20 +896,36 @@ static void pla_patch_field_cfg_range(uint8_t *dst, uint64_t size, uint64_t off,
     uint32_t len_npc  = (g_settings.draw_distance == DRAW_DISTANCE_STANDARD) ? 2 : 3;
     uint32_t len_tree = 3;
 
+    // Each value sits right before its key's name in the file (the game's 1.1.1 field_common_config.bin): the name is
+    // checked first, so a mod's own field_common_config.bin with another layout (a "Despawn Radius" mod...) is left as
+    // it is instead of getting these bytes written into the middle of other settings (trees and NPCs vanishing, #48 /
+    // #53 were looked at for this). A name outside this read: that value isn't written either.
     struct PatchEntry {
         uint64_t file_offset;
         const void *data;
         size_t len;
+        uint64_t name_offset;
+        const char *name;
     } p[] = {
-        { 152, &len_poke, 4 },
-        { 156, poke_rad, (len_poke == 2) ? 2 : 4 },
-        { 280, &len_npc, 4 },
-        { 284, npc_rad, (len_npc == 2) ? 2 : 4 },
-        { 1624, &len_tree, 4 },
-        { 1628, tree_vis, 4 }
+        { 152, &len_poke, 4, 180, "kArea00NpcPokeLoadRadius" },
+        { 156, poke_rad, (len_poke == 2) ? 2 : 4, 180, "kArea00NpcPokeLoadRadius" },
+        { 280, &len_npc, 4, 308, "kArea00NpcLoadRadius" },
+        { 284, npc_rad, (len_npc == 2) ? 2 : 4, 308, "kArea00NpcLoadRadius" },
+        { 1624, &len_tree, 4, 1660, "kTreeVisibleDistance" },
+        { 1628, tree_vis, 4, 1660, "kTreeVisibleDistance" }
     };
 
     for (size_t i = 0; i < sizeof(p) / sizeof(p[0]); i++) {
+        uint64_t n_start = f_start + p[i].name_offset, n_len = strlen(p[i].name);
+        if (n_start < off || n_start + n_len > off + size || memcmp(dst + (n_start - off), p[i].name, n_len)) {
+            uint64_t v_start = f_start + p[i].file_offset;
+            if (v_start < off + size && v_start + p[i].len > off && !g_field_cfg_skip_log) {  // (it would have written)
+                g_field_cfg_skip_log = true;
+                LOG("[draw-distance] field_common_config.bin isn't laid out as the game's own (a mod's?): %s left as it is\n",
+                    p[i].name);
+            }
+            continue;
+        }
         uint64_t p_start = f_start + p[i].file_offset;
         uint64_t p_end = p_start + p[i].len;
         uint64_t a = (off > p_start) ? off : p_start;
@@ -903,12 +941,12 @@ static void pla_patch_field_cfg_range(uint8_t *dst, uint64_t size, uint64_t off,
     }
 }
 
-static void pla_draw_distance_filter(uint8_t *dst, uint64_t size, uint64_t off) {
+static void ceus_draw_distance_filter(uint8_t *dst, uint64_t size, uint64_t off) {
     if (!dst || size < 4) return;
     if (g_settings.draw_distance < 0 || g_settings.draw_distance >= N_DRAW_DISTANCES) return;
 
-    if (g_field_cfg_off) pla_patch_field_cfg_range(dst, size, off, g_field_cfg_off, g_field_cfg_size);
-    if (g_field_cfg_ov_off) pla_patch_field_cfg_range(dst, size, off, g_field_cfg_ov_off, g_field_cfg_ov_size);
+    if (g_field_cfg_off) ceus_patch_field_cfg_range(dst, size, off, g_field_cfg_off, g_field_cfg_size);
+    if (g_field_cfg_ov_off) ceus_patch_field_cfg_range(dst, size, off, g_field_cfg_ov_off, g_field_cfg_ov_size);
 
     if (size >= 180 + 24) {
         const char *sig1 = "kArea00NpcPokeLoadRadius";
@@ -953,7 +991,7 @@ static void pla_draw_distance_filter(uint8_t *dst, uint64_t size, uint64_t off) 
     }
 }
 
-void pla_draw_distance_apply_live(void) {
+void ceus_draw_distance_apply_live(void) {
     if (g_settings.draw_distance < 0 || g_settings.draw_distance >= N_DRAW_DISTANCES) return;
 
     const char *poke_rad = (g_settings.draw_distance >= DRAW_DISTANCE_ULTRA) ? "150" :
@@ -1034,7 +1072,7 @@ void pla_draw_distance_apply_live(void) {
 static ssize_t romfs_read(uint8_t *dst, uint64_t size, uint64_t off) {
     if (!ov_n && !npatches) {
         ssize_t ret = base_pread(dst, size, off);
-        if (ret > 0) pla_draw_distance_filter(dst, (uint64_t)ret, off);
+        if (ret > 0) ceus_draw_distance_filter(dst, (uint64_t)ret, off);
         return ret;
     }
     uint64_t done = 0;
@@ -1084,7 +1122,7 @@ static ssize_t romfs_read(uint8_t *dst, uint64_t size, uint64_t off) {
         }
         done += n;
     }
-    if (done > 0) pla_draw_distance_filter(dst, done, off);
+    if (done > 0) ceus_draw_distance_filter(dst, done, off);
     return (ssize_t)done;
 }
 
@@ -1119,12 +1157,12 @@ static void storage(Service *s, IpcReq *req, IpcResp *resp) {
         ssize_t n = romfs_read((uint8_t *)(uintptr_t)b->addr, size, off);
         uint64_t t1 = plat_now_ns();
         if (n < 0) LOG("[fs] storage read failed at %llx: %s\n", off, strerror(errno));
-        {   // (debug) LARECOMP_LOG_READS=<file>: every read as "<RomFS path> <offset in the file> <size> <ms since the
+        {   // (debug) CEUS_LOG_READS=<file>: every read as "<RomFS path> <offset in the file> <size> <ms since the
             // first read> <us it took>"
             static FILE *rf;
             static int on = -1;
             static uint64_t start;
-            if (on < 0) { const char *e = getenv("LARECOMP_LOG_READS"); on = e && (rf = fopen(e, "w")) != NULL; }
+            if (on < 0) { const char *e = getenv("CEUS_LOG_READS"); on = e && (rf = fopen(e, "w")) != NULL; }
             if (on) {
                 uint64_t base = 0;
                 const char *path = romfs_file_base(off, &base);
@@ -1139,7 +1177,7 @@ static void storage(Service *s, IpcReq *req, IpcResp *resp) {
             static const char *last;
             if (path && path != last) {
                 last = path;
-                if (getenv("LARECOMP_LOG_FILES")) LOG("[fs] read %s\n", path);
+                if (getenv("CEUS_LOG_FILES")) LOG("[fs] read %s\n", path);
                 romfs_file_read_hook(path);
             }
         }
@@ -1298,7 +1336,7 @@ static int scratch_copy(const char *from) {
 #else
     char name[1100];
     const char *dir = getenv("TMPDIR");
-    snprintf(name, sizeof name, "%s/lasrecomp-save-XXXXXX", dir && *dir ? dir : "/tmp");
+    snprintf(name, sizeof name, "%s/ceus-save-XXXXXX", dir && *dir ? dir : "/tmp");
     int fd = mkstemp(name);
     if (fd >= 0) unlink(name);
 #endif
@@ -1738,7 +1776,7 @@ static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
 
 static Service *open_host_fs(const char *sub) {
     HostFs *fs = calloc(1, sizeof *fs);
-    if (getenv("LARECOMP_SAVE_DIR")) g_save_dir = getenv("LARECOMP_SAVE_DIR");  // test runs use a scratch copy
+    if (getenv("CEUS_SAVE_DIR")) g_save_dir = getenv("CEUS_SAVE_DIR");  // test runs use a scratch copy
     else if (rando_seed_dir()) {  // each randomizer seed has its own save slots
         static char seed_save[600];
         snprintf(seed_save, sizeof seed_save, "%s/save", rando_seed_dir());
@@ -1833,3 +1871,14 @@ SERVICE("fsp-srv", fsp_srv) {
     default: LOG("[fs] fsp-srv cmd %u (ok)\n", req->cmd);
     }
 }
+
+// The game's own RomFS files for the shader preparation (runtime/nvn/shader_prep.c idx_romfs): Pokémon Legends: Arceus
+// is served straight from the player's package, with no romfs folder on disk for the preparation to scan, so on a first
+// start it found no shader code at all (only what earlier runs had kept, cache/shader_code.bin). Its shaders are BNSH
+// files (system_resource/gfx2/shader/..., *.bnsh), its effects *.ptcl, its UI *.arc (logs/leituras.txt, 2026-11-19).
+// Every file, in the image's order; reads go through the same virtual image the game reads (mods included).
+int fs_romfs_list(void (*cb)(const char *path, uint64_t off, uint64_t size, void *ud), void *ud) {
+    for (int i = 0; i < rom_nfiles; i++) cb(rom_files[i].path, rom_files[i].off, rom_files[i].size, ud);
+    return rom_nfiles;
+}
+long long fs_romfs_pread(void *dst, uint64_t size, uint64_t off) { return (long long)romfs_read((uint8_t *)dst, size, off); }

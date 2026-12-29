@@ -20,8 +20,8 @@
 extern const RecolourOption g_recolour_link;  // hair / shield colours (recolour_link.c)
 extern const RecolourOption g_recolour_seasons;  // leaves / grass colours (recolour_seasons.c)
 extern const RecolourOption g_recolour_enemies;  // random enemy colours (recolour_enemies.c)
-// LARECOMP_RECOLOUR_NAMES=1 (test): every albedo map of the overworld's files is recognised too (class RECOLOUR_NAMED,
-// never tinted), so LARECOMP_LOG_RECOLOUR_AT can name what each draw samples
+// CEUS_RECOLOUR_NAMES=1 (test): every albedo map of the overworld's files is recognised too (class RECOLOUR_NAMED,
+// never tinted), so CEUS_LOG_RECOLOUR_AT can name what each draw samples
 enum { RECOLOUR_NAMED = 15 };
 static int named(int source, const char *t) {
     (void)source;
@@ -171,7 +171,7 @@ static int scan_file(const RecolourOption *o, int src) {
 }
 
 static void load(void) {
-    if (getenv("LARECOMP_RECOLOUR_NAMES")) named_sources(), g_options[3] = &g_recolour_named;
+    if (getenv("CEUS_RECOLOUR_NAMES")) named_sources(), g_options[3] = &g_recolour_named;
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (int k = 0; g_options[k]; k++) {

@@ -24,7 +24,7 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     _set_fmode(_O_BINARY);
 #endif
-    setenv("LARECOMP_SAVE_DIR", argv[1], 1); g_on = 1;
+    setenv("CEUS_SAVE_DIR", argv[1], 1); g_on = 1;
     char dir[1100], path[1200], flags[1250], pending[1250], flags_pending[1250], orphan[1250];
     snprintf(dir, sizeof dir, "%s/save_0", argv[1]); assert(!mkdir(dir, 0755));
     snprintf(path, sizeof path, "%s/savedata0.bin", dir);

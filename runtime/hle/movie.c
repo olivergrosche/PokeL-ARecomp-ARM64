@@ -243,7 +243,7 @@ static void ex_set_data_source(Cpu *c) {
     if (rel && strstr(rel, "movie/title.webm")) { extern void run_timer_title(void); run_timer_title(); }  // (a new attempt next)
     for (unsigned i = 0; i < e->fmt->nb_streams && e->ntracks < 16; i++)
         if (e->fmt->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO ||
-            (e->fmt->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && g_settings.movie_audio && !getenv("LARECOMP_NO_MOVIE_AUDIO")))
+            (e->fmt->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && g_settings.movie_audio && !getenv("CEUS_NO_MOVIE_AUDIO")))
             e->map[e->ntracks++] = (int)i;
     c->x[0] = 0;
 }
@@ -722,9 +722,9 @@ static void dec_get_output_buffer(Cpu *c) {
         // texture output mode: the buffer points at the game's NVNtexture; write RGBA into it
         NvnTexture *t = *(NvnTexture **)(uintptr_t)b->base;
         int w = d->width, h = d->height;
-        // the GPU converts it (renderer_upload_nv12); LARECOMP_MOVIE_CPU_CONVERT=1: swscale + an RGBA upload, as before
+        // the GPU converts it (renderer_upload_nv12); CEUS_MOVIE_CPU_CONVERT=1: swscale + an RGBA upload, as before
         static int gpu = -1;
-        if (gpu < 0) gpu = !getenv("LARECOMP_MOVIE_CPU_CONVERT");
+        if (gpu < 0) gpu = !getenv("CEUS_MOVIE_CPU_CONVERT");
         if (gpu && renderer_upload_nv12(t, d->out_mem[i], (uint32_t)w, (uint32_t)h, (uint32_t)d->stride,
                                         (uint32_t)(d->stride * ((h + 15) & ~15)))) {
             c->x[0] = 0;

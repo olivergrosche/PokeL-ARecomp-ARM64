@@ -1,5 +1,5 @@
 // Control remapping: tables runtime/hle/input.c reads on every input event (so a change applies at once), the
-// capture used by the "click a binding, then press" UI, and their larecomp.ini lines. See runtime/input_bind.h.
+// capture used by the "click a binding, then press" UI, and their ceus.ini lines. See runtime/input_bind.h.
 #include <SDL3/SDL.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -58,7 +58,7 @@ static const char *const k_names[BIND_KEY_COUNT] = {
     "D-pad Left", "D-pad Up", "D-pad Right", "D-pad Down", "Left stick Up", "Left stick Down", "Left stick Left",
     "Left stick Right", "Right stick Up", "Right stick Down", "Right stick Left", "Right stick Right",
 };
-// controller buttons by position (larecomp.ini)
+// controller buttons by position (ceus.ini)
 static const char *const k_pad_ini[PADB_HOST_COUNT] = {
     "south", "east", "west", "north", "back", "guide", "start", "lstick", "rstick", "lshoulder", "rshoulder",
     "dpad_up", "dpad_down", "dpad_left", "dpad_right", "misc1", "rpaddle1", "lpaddle1", "rpaddle2", "lpaddle2",
@@ -104,7 +104,7 @@ const char *bind_key_label(int sc) {
 }
 
 int bind_label_family(void) {
-    extern int input_pad_family(void);  // runtime/hle/input.c (the game's open pad, or LARECOMP_PAD_TYPE)
+    extern int input_pad_family(void);  // runtime/hle/input.c (the game's open pad, or CEUS_PAD_TYPE)
     int f = input_pad_family();
     if (f) return f;
     int n = 0, t = 0;  // start screen: input.c hasn't opened a pad yet
@@ -237,7 +237,7 @@ bool bind_capture_event(const SDL_Event *e) {
     }
 }
 
-// ------------------------------------------------------------------ larecomp.ini
+// ------------------------------------------------------------------ ceus.ini
 bool bind_settings_load(const char *key, const char *val) {
     if (!strncmp(key, "bind_mouse_", 11)) {  // bind_mouse_left = zr / none
         for (int m = 0; m < MOUSEB_COUNT; m++)

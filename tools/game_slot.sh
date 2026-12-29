@@ -1,9 +1,9 @@
-# Sourced by the test scripts before they start ./build/lasrecomp: a new test copy of the game starts only while the
+# Sourced by the test scripts before they start ./build/ceus: a new test copy of the game starts only while the
 # Mac has at least 10 GB free (each copy takes ~2 GB; too many at once ran it out of memory). Launches are taken one
 # at a time and the next waits ~20 s, so the copy just started has grown before memory is measured again.
-# LARECOMP_MIN_FREE_GB (default 10), LARECOMP_SLOT_DIR.
-GAME_MIN_FREE_GB=${LARECOMP_MIN_FREE_GB:-10}
-GAME_SLOT_DIR=${LARECOMP_SLOT_DIR:-$HOME/.cache/larecomp_test_slots}
+# CEUS_MIN_FREE_GB (default 10), CEUS_SLOT_DIR.
+GAME_MIN_FREE_GB=${CEUS_MIN_FREE_GB:-10}
+GAME_SLOT_DIR=${CEUS_SLOT_DIR:-$HOME/.cache/ceus_test_slots}
 mkdir -p "$GAME_SLOT_DIR"
 game_free_gb() {  # free + inactive + speculative + purgeable pages (what macOS can hand out without swapping)
     vm_stat | awk '/page size of/ {ps = $8} /Pages (free|inactive|speculative|purgeable):/ {gsub("\\.", "", $NF); n += $NF}
@@ -22,12 +22,12 @@ until [ "$(game_free_gb)" -ge "$GAME_MIN_FREE_GB" ]; do sleep 5; done
 GAME_SLOT=  # (nothing to release at exit)
 # test runs boot straight into the game, never the start screen (it can delete game files, and a worktree's extracted/
 # is a link to the main checkout's): where it would come up the app exits instead (runtime/main.c). Only a start
-# screen test with its own scratch LARECOMP_DATA_ROOT may pass LARECOMP_NO_LAUNCHER=0.
-export LARECOMP_NO_LAUNCHER=${LARECOMP_NO_LAUNCHER:-1}
-# test runs never write the player's larecomp.ini: a scratch copy unless the caller gave LARECOMP_SETTINGS
-if [ -z "$LARECOMP_SETTINGS" ]; then
+# screen test with its own scratch CEUS_DATA may pass CEUS_NO_LAUNCHER=0.
+export CEUS_NO_LAUNCHER=${CEUS_NO_LAUNCHER:-1}
+# test runs never write the player's ceus.ini: a scratch copy unless the caller gave CEUS_SETTINGS
+if [ -z "$CEUS_SETTINGS" ]; then
     mkdir -p build/test_ini
-    LARECOMP_SETTINGS="build/test_ini/settings_$$.ini"
-    cp larecomp.ini "$LARECOMP_SETTINGS" 2>/dev/null || : > "$LARECOMP_SETTINGS"
-    export LARECOMP_SETTINGS
+    CEUS_SETTINGS="build/test_ini/settings_$$.ini"
+    cp ceus.ini "$CEUS_SETTINGS" 2>/dev/null || : > "$CEUS_SETTINGS"
+    export CEUS_SETTINGS
 fi

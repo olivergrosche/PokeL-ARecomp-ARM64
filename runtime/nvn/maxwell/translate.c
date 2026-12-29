@@ -20,6 +20,7 @@
 #endif
 #include <dirent.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,9 +28,11 @@
 
 #include "shader.h"
 
-uint64_t maxwell_gmem_base, maxwell_gmem_size;
-uint32_t maxwell_gmem_chunk_shift;  // 0: one buffer for the whole heap (GLSL; shader.h)
+// (per thread - each translation sets its own; the shader preparation translates on several threads: upstream 9dabc93)
+__thread uint64_t maxwell_gmem_base, maxwell_gmem_size;
+__thread uint32_t maxwell_gmem_chunk_shift;  // 0: one buffer for the whole heap (GLSL; shader.h)
 bool maxwell_gmem_lazy;
+bool maxwell_gmem_fast_gfx;  // (graphics: gmem loads through the gfast copy; shader.h)
 bool maxwell_flat_default = true;
 bool maxwell_gmem_fs_miss;
 const uint8_t *maxwell_dbg_code;
@@ -392,10 +395,10 @@ static uint32_t himm(uint64_t w) {
     return lo | (hi << 16);
 }
 
-// LARECOMP_WARP_EMU=0: plain subgroup calls instead of the prelude's per-32-lane-warp w* functions
+// CEUS_WARP_EMU=0: plain subgroup calls instead of the prelude's per-32-lane-warp w* functions
 static bool warp_emu(void) {
     static int on = -1;
-    if (on < 0) on = !getenv("LARECOMP_WARP_EMU") || atoi(getenv("LARECOMP_WARP_EMU")) != 0;
+    if (on < 0) on = !getenv("CEUS_WARP_EMU") || atoi(getenv("CEUS_WARP_EMU")) != 0;
     return on;
 }
 
@@ -601,8 +604,8 @@ static void write_tex_result(Ctx *c, int slot, const char *call, uint32_t mask, 
 
 // Integer texel coordinates in guest units -> the (possibly larger) allocation of texture slot `slot`.
 static const char *RSC2(Ctx *c, int slot, const char *fmt, ...) {
-    static char bufs[4][1024];
-    static int bi;
+    static __thread char bufs[4][1024];  // (per thread, as the globals above)
+    static __thread int bi;
     char *o = bufs[bi++ & 3];
     char inner[700];
     va_list ap;
@@ -867,7 +870,11 @@ static void emit_atom(Ctx *c, uint64_t w, bool red) {
     strcpy(vh, size == 2 ? R(b + 1) : "0u");
     sp(&c->body, "    { ulong ga = %s - 0x%llxul; bool ok = ga < 0x%llxul; uint old = 0u, old_hi = 0u;\n", addr,
        (unsigned long long)maxwell_gmem_base, (unsigned long long)maxwell_gmem_size);
-    bool fast = c->stage == STAGE_COMPUTE;
+    // (graphics too: a per-pixel atomic to the host-memory heap is a PCIe round trip each - PLA's metering pass was 12.5
+    // of an 18.9 ms frame. The ranges it can reach come from the draw's bound storage buffers, copied device-local by
+    // exec.c gfast_prepare_gfx; an address outside them still goes to the heap below)
+    bool fast = c->stage == STAGE_COMPUTE ||
+                (maxwell_gmem_fast_gfx && (c->stage == STAGE_VERTEX || c->stage == STAGE_FRAGMENT));
     if (fast) {
         c->info->uses_gmem_map = true;
         sp(&c->body, "      uint fw = ok ? gfind(uint(ga)) : 0xFFFFFFFFu;\n");
@@ -1229,7 +1236,7 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         sp(&c->body, c->branchy ? "    exit_now = true; break;\n" : "    break;\n");
     } else if (OPM(0xe330000000000000ull, 0xfff0000000000000ull)) {  // KIL
         c->info->uses_discard = true;
-        if (getenv("LARECOMP_NO_DISCARD")) {
+        if (getenv("CEUS_NO_DISCARD")) {
         } else if (!c->glsl) sp(&c->body, "    discard_fragment();\n");
         else if (c->stage == STAGE_FRAGMENT) sp(&c->body, "    discard;\n");
         else sp(&c->body, "    /* kil */\n");  // GLSL has discard in fragment shaders only
@@ -1767,9 +1774,9 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
             static const char *const fmt[] = {"lane", "(1u << lane)", "((1u << lane) - 1u)", "((2u << lane) - 1u)",
                                               "(~((2u << lane) - 1u))", "(~((1u << lane) - 1u))"};
             int k = sr == 0 ? 0 : sr - 0x37;
-            // (LARECOMP_LANE_COMPUTE_ONLY=1, investigation: graphics stages get lane 0, as before vertex SHFL was real)
+            // (CEUS_LANE_COMPUTE_ONLY=1, investigation: graphics stages get lane 0, as before vertex SHFL was real)
             static int compute_only = -1;
-            if (compute_only < 0) compute_only = getenv("LARECOMP_LANE_COMPUTE_ONLY") != NULL;
+            if (compute_only < 0) compute_only = getenv("CEUS_LANE_COMPUTE_ONLY") != NULL;
             if ((!c->glsl && c->stage == STAGE_VERTEX) || (compute_only && c->stage != STAGE_COMPUTE)) {
                 static const char *const v0[] = {"0u", "1u", "0u", "1u", "0xFFFFFFFEu", "0xFFFFFFFFu"};
                 set_reg(c, d, v0[k]);
@@ -1873,7 +1880,9 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
                                                "uint(*(device ushort *)(gmem + ga))", "uint(int(*(device short *)(gmem + ga)))"};
         int nw = size == 5 ? 2 : size >= 6 ? 4 : 1;
         bool lazy_wide = c->glsl && maxwell_gmem_chunk_shift && maxwell_gmem_lazy && nw > 1;  // (one chunk check per access)
-        if (c->glsl && c->stage == STAGE_COMPUTE) {
+        bool gfx_fast = c->glsl && maxwell_gmem_fast_gfx &&
+                        (c->stage == STAGE_VERTEX || c->stage == STAGE_FRAGMENT);
+        if (c->glsl && (c->stage == STAGE_COMPUTE || gfx_fast)) {
             // Compute (Vulkan): the guest heap is host memory across PCIe on a discrete GPU, and a shader storing to
             // it in a loop crawls (the little chain chomps in Madam MeowMeow's house: ~4 ms a dispatch, ~0.07 ms without
             // the heap stores). The dispatch's storage buffers are copied to a device-local buffer (gfast_, address
@@ -1908,6 +1917,16 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
                                d + k, k, k);
                         }
                 }
+            } else if (gfx_fast) {  // (graphics: stores stay in the heap - the copy is read-only, nothing to write back)
+                c->uses_gmem_store = true;
+                c->info->uses_gmem_store = true;
+                if (size < 4)
+                    sp(&c->body, "      if (ok) { uint wi = uint(ga >> 2); uint sh = uint(ga & %s) * 8u; GMAND(wi, ~(0x%xu << sh)); "
+                       "GMOR(wi, (%s & 0x%xu) << sh); }\n", size < 2 ? "3ul" : "2ul", size < 2 ? 0xFFu : 0xFFFFu, R(d),
+                       size < 2 ? 0xFFu : 0xFFFFu);
+                else
+                    for (int k = 0; k < nw; k++)
+                        sp(&c->body, "      if (ok) GMW(uint(ga >> 2) + %du, %s);\n", k, R(d == RZ ? RZ : d + k));
             } else {
                 c->uses_gmem_store = true;
                 c->info->uses_gmem_store = true;
@@ -2279,9 +2298,18 @@ static const char glsl_prelude[] =
     // offset; p = the pixel's host position): the s x s host pixels of one guest pixel each read their own texel of
     // the guest texel, not all the same one. Deferred lighting reads its G-buffer at the pixel's own guest coordinate,
     // so with rsc() every 2 x 2 block at 2x came out one colour (the scene at 1x, pixel-doubled).
+    // The pixel's own guest texel gives back the pixel itself (q), another one is reached from there (c - g texels of s
+    // host pixels each). The fract()-based form before it sent one column (or row) in every few to its neighbour off
+    // whole scales - at 0.9 (a 16:10 window at 1x), the Steam Deck's 0.667 x 0.741 (1280x800) and the 1.5x setting -
+    // and the passes comparing a pixel's depth with its own G-buffer texel drew a dark line there: stripes on stairs and
+    // walls, vertical at a simulated 16:10, horizontal on the Deck (issue #30). Below 1x a host pixel covers more than
+    // one guest texel: the one holding its centre, as rsc().
     "uvec2 rscf(uvec2 c, vec4 s, vec4 r, vec2 p) { if (s.x == 1.0f && s.y == 1.0f) return c;"
-    " if (any(notEqual(s.xy, r.xy))) return uvec2(floor((vec2(c) + 0.5f) * s.xy));"
-    " return uvec2(floor(vec2(c) * s.xy) + floor(fract((p - r.zw) / r.xy) * s.xy)); }\n";
+    " vec2 dn = floor((vec2(c) + 0.5f) * s.xy);"
+    " if (any(notEqual(s.xy, r.xy))) return uvec2(dn);"
+    " vec2 q = floor(p - r.zw), g = floor((q + 0.5f) / s.xy);"
+    " vec2 up = q + floor((vec2(c) - g) * s.xy + 0.5f);"
+    " return uvec2(max(mix(dn, up, greaterThanEqual(s.xy, vec2(1.0f))), vec2(0.0f))); }\n";
 // The half <-> float helpers (glsl_finish: glsl_h2f_exact or glsl_h2f_native, then glsl_prelude_half).
 // Half -> float in vertex (and other pre-raster) shaders: by bits, not unpackHalf2x16. NVIDIA's driver recognises
 // unpacked halves and runs some of the fp32 math after them in native fp16, differently per shader, so a depth
@@ -2295,7 +2323,7 @@ static const char glsl_h2f_exact[] =
     "vec2 unpack_h2(uint v) { return vec2(h2f(v & 0xFFFFu), h2f(v >> 16)); }\n";
 // ... and in fragment / compute shaders the native conversion: positions don't depend on them, and the by-bits
 // version (~12 integer ops and two branches per half) was half of the main lighting pass's GPU time on an Intel UHD
-// 770 and a third on an RTX 3080 Ti (the game's shaders use packed halves heavily). LARECOMP_VK_EXACT_H2F=1: by bits
+// 770 and a third on an RTX 3080 Ti (the game's shaders use packed halves heavily). CEUS_VK_EXACT_H2F=1: by bits
 // in every stage.
 static const char glsl_h2f_native[] =
     "float h2f(uint h) { return unpackHalf2x16(h).x; }\n"
@@ -2339,7 +2367,7 @@ static bool glsl_early_tests(const Ctx *c) {
 // agrees on), and the dispatcher becomes straight-line code: one variable, tgt, holds the address being skipped to
 // (0: running); each run of code is guarded by tgt == 0, each branch target clears it on arrival. An EXIT, or a computed
 // branch to an address that isn't a target, leaves it set to the end. Anything else (loops: a backward branch, PCNT /
-// CONT, stacks that differ between paths, an unknown jump table) keeps the state machine. LARECOMP_SHADER_FLAT=0: off.
+// CONT, stacks that differ between paths, an unknown jump table) keeps the state machine. CEUS_SHADER_FLAT=0: off.
 // The input is the body after glsl_rewrite(); the patterns are the ones emit_insn() writes.
 typedef struct { int kind; uint32_t arg; int guard; size_t line; } FlatTok;  // guard: line index of its `if (..) {`, or -1
 enum { FT_LINE, FT_LABEL, FT_PUSH_SSY, FT_PUSH_PBK, FT_POP_SSY, FT_POP_PBK, FT_BRA, FT_BRX, FT_EXIT };
@@ -2370,7 +2398,7 @@ static int flat_kind(const char *l, uint32_t *arg) {
 
 static bool flat_fail(const char *why) {
     static int log = -1;
-    if (log < 0) log = getenv("LARECOMP_SHADER_FLAT_LOG") != NULL;
+    if (log < 0) log = getenv("CEUS_SHADER_FLAT_LOG") != NULL;
     if (log) fprintf(stderr, "[flat] kept the state machine: %s\n", why);
     return false;
 }
@@ -2543,10 +2571,10 @@ static bool glsl_flatten(Ctx *c, const char *body, Str *out) {
     return ok;
 }
 
-// the straight-line form on? LARECOMP_SHADER_FLAT=0/1, else the runtime's default (shader.h maxwell_flat_default)
+// the straight-line form on? CEUS_SHADER_FLAT=0/1, else the runtime's default (shader.h maxwell_flat_default)
 static int maxwell_flat_on(void) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("LARECOMP_SHADER_FLAT"); on = e ? atoi(e) != 0 : maxwell_flat_default; }
+    if (on < 0) { const char *e = getenv("CEUS_SHADER_FLAT"); on = e ? atoi(e) != 0 : maxwell_flat_default; }
     return on;
 }
 
@@ -2569,16 +2597,16 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     Str s = {0};
     sp(&s, "#version 460\n");  // (the prelude's first line; an extension directive has to follow it)
     if (info->uses_gmem && maxwell_gmem_chunk_shift && maxwell_gmem_lazy) sp(&s, "#extension GL_EXT_buffer_reference : require\n");
-    {   // (test) LARECOMP_WARP_FORCE_EMU=1: the 64-lane warp code even on 32-lane subgroups (it must change nothing there)
+    {   // (test) CEUS_WARP_FORCE_EMU=1: the 64-lane warp code even on 32-lane subgroups (it must change nothing there)
         const char *pre = glsl_prelude + sizeof "#version 460\n" - 1;
         static int force = -1;
-        if (force < 0) force = getenv("LARECOMP_WARP_FORCE_EMU") && atoi(getenv("LARECOMP_WARP_FORCE_EMU"));
+        if (force < 0) force = getenv("CEUS_WARP_FORCE_EMU") && atoi(getenv("CEUS_WARP_FORCE_EMU"));
         const char *w = force ? strstr(pre, "gl_SubgroupSize == 32u") : NULL;
         if (w) sp(&s, "%.*sfalse%s", (int)(w - pre), pre, w + strlen("gl_SubgroupSize == 32u"));
         else sp(&s, "%s", pre);
     }
     static int exact = -1;
-    if (exact < 0) exact = getenv("LARECOMP_VK_EXACT_H2F") && atoi(getenv("LARECOMP_VK_EXACT_H2F")) != 0;
+    if (exact < 0) exact = getenv("CEUS_VK_EXACT_H2F") && atoi(getenv("CEUS_VK_EXACT_H2F")) != 0;
     sp(&s, "%s%s", !exact && (stage == STAGE_FRAGMENT || stage == STAGE_COMPUTE) ? glsl_h2f_native : glsl_h2f_exact,
        glsl_prelude_half);
     for (int i = 0; i < 18; i++) {
@@ -2629,7 +2657,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         // early tests (glsl_early_tests) and keeps its counter; one that can't (discard / depth, no stores)
         // counts nothing - it would cost those tests - and relies on the runtime bringing its chunks in before the draw:
         // the bound storage buffers' chunks (gmem_chunk_bind), pointers in uniform buffers, the chunks other shaders
-        // missed (cache/gmem_chunks.txt). LARECOMP_VK_GMEM_FS_MISS=1 (maxwell_gmem_fs_miss): every shader counts, no
+        // missed (cache/gmem_chunks.txt). CEUS_VK_GMEM_FS_MISS=1 (maxwell_gmem_fs_miss): every shader counts, no
         // early tests (as before; to find a chunk only such a shader reaches).
         bool count = stage != STAGE_FRAGMENT || maxwell_gmem_fs_miss || c->uses_gmem_store || glsl_early_tests(c);
         if (count) {
@@ -2698,11 +2726,16 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
                "if (g >= gmap[i].x && o < gmap[i].y) return gmap[i].z + (o >> 2); } return 0xFFFFFFFFu; }\n", GMAP_MAX);
     }
     if (xfb) sp(&s, "layout(std140, set = 0, binding = 18) uniform RScale { vec4 rscale[70]; };\n");
-    if (c->uses_rscale && stage != STAGE_VERTEX) {
+    // The alpha test (NVN colour state; Vulkan has none): colour 0's alpha against rscale[65].y, the draw's reference,
+    // with the compare as specialisation constant 31 (exec.c pipe_ci_fill: 0 in every pipeline that doesn't test, where the
+    // discard is specialised away and early depth stays). Float colour target 0 with its alpha written only (exec.c's key).
+    bool atest = stage == STAGE_FRAGMENT && !dbg && (c->omap_target & 0x8) && (!key || key->rt_kind[0] == 0);
+    if ((c->uses_rscale || atest) && stage != STAGE_VERTEX) {
         sp(&s, "layout(std140, set = %d, binding = 18) uniform RScale { vec4 rscale[%d]; };\n", set,
-           key && key->flip_x ? 66 : 65);  // ([65]: mirror mode's render target width)
+           (key && key->flip_x) || atest ? 66 : 65);  // ([65]: mirror mode's render target width, the alpha reference)
         info->uses_rscale = true;
     }
+    if (atest) sp(&s, "layout(constant_id = 31) const uint ALPHA_FUNC = 0u;\n");
     bool tint = stage == STAGE_FRAGMENT && !dbg && (c->omap_target & 0x7) == 0x7 && (!key || key->rt_kind[0] == 0);
     if (tint) {
         sp(&s, "layout(std140, set = %d, binding = 19) uniform Tint { vec4 ltint[4]; };\n", set);
@@ -2824,6 +2857,11 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
             sp(&s, "  if (ltint[0].w > 0.0f) { vec3 g = c0.rgb; float l = dot(g, vec3(0.299f, 0.587f, 0.114f));\n"
                    "    c0.rgb = mix(g, ltint[0].rgb * pow(l, ltint[1].w) + ltint[1].rgb * l, ltint[0].w); }\n");
         if (tint) emit_recolour(&s, "c0", "vec3", "vec4");
+        if (atest)  // (NVN's compares, 1..7: NEVER, LESS, EQUAL, LEQUAL, GREATER, NOTEQUAL, GEQUAL)
+            sp(&s, "  if (ALPHA_FUNC != 0u) { float at_a = c0[3], at_r = rscale[65].y;\n"
+                   "    bool at_p = ALPHA_FUNC == 2u ? at_a < at_r : ALPHA_FUNC == 3u ? at_a == at_r : ALPHA_FUNC == 4u ? at_a <= at_r :\n"
+                   "                ALPHA_FUNC == 5u ? at_a > at_r : ALPHA_FUNC == 6u ? at_a != at_r : ALPHA_FUNC == 7u ? at_a >= at_r : false;\n"
+                   "    if (!at_p) discard; }\n");
         if (c->omap_depth) {
             if (c->reg_used[r + 1]) sp(&s, "  gl_FragDepth = as_f(r%d);\n", r + 1);
             else sp(&s, "  gl_FragDepth = gl_FragCoord.z;\n");
@@ -2846,11 +2884,11 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
 // the BRX register by an LDC c[0x1][Rx + table] shortly before: BRX Ra, imm goes to pc + 8 + table[k] + imm. Entries
 // are read until one isn't an instruction of this shader (the end of the table; a word past it that still looks like
 // one only adds a harmless case). False: not that shape (the register set some other way, no constants, nothing
-// valid) - the caller labels every instruction as before. LARECOMP_BRX_ALL_LABELS=1: always every instruction.
+// valid) - the caller labels every instruction as before. CEUS_BRX_ALL_LABELS=1: always every instruction.
 static bool brx_table_labels(const uint8_t *code, size_t i, size_t end, const uint8_t *blob, size_t const_offset, uint8_t *label,
                              uint32_t *tgts, int *ntgts) {
     static int all = -1;
-    if (all < 0) { const char *e = getenv("LARECOMP_BRX_ALL_LABELS"); all = e && atoi(e) != 0; }
+    if (all < 0) { const char *e = getenv("CEUS_BRX_ALL_LABELS"); all = e && atoi(e) != 0; }
     if (all || const_offset >= 0x10000 || const_offset < 0x80) return false;  // (0x10000: no constants known)
     uint64_t brx = ((const uint64_t *)code)[i];
     int ra = (int)bits(brx, 8, 8);
@@ -2966,7 +3004,7 @@ static ShaderInfo *translate(const uint8_t *blob, size_t max_size, int stage, co
     // translate
     bool dbg = maxwell_dbg_code && blob == maxwell_dbg_code && stage == STAGE_FRAGMENT;
     static int annotate = -1;
-    if (annotate < 0) annotate = getenv("LARECOMP_SAVE_MSL") != NULL;
+    if (annotate < 0) annotate = getenv("CEUS_SAVE_MSL") != NULL;
     c->branchy = any_branch;
     for (size_t i = 0; i < end && !c->fail; i++) {
         if (i % 4 == 0) continue;
@@ -3001,8 +3039,11 @@ static ShaderInfo *translate(const uint8_t *blob, size_t max_size, int stage, co
     sp(&s, "static inline uint2 rsc(uint2 c, float4 s) { return (s.x == 1.0f && s.y == 1.0f) ? c : uint2(floor((float2(c) + 0.5f) * s.xy)); }\n");
     sp(&s, "static inline float2 uvs(float2 uv, float4 s) { return (s.z == 1.0f && s.w == 1.0f) ? uv : min(uv, 1.0f) * s.zw; }\n");
     sp(&s, "static inline uint2 rscf(uint2 c, float4 s, float4 r, float2 p) { if (s.x == 1.0f && s.y == 1.0f) return c;"
-           " if (any(s.xy != r.xy)) return uint2(floor((float2(c) + 0.5f) * s.xy));"
-           " return uint2(floor(float2(c) * s.xy) + floor(fract((p - r.zw) / r.xy) * s.xy)); }\n");
+           " float2 dn = floor((float2(c) + 0.5f) * s.xy);"
+           " if (any(s.xy != r.xy)) return uint2(dn);"
+           " float2 q = floor(p - r.zw), g = floor((q + 0.5f) / s.xy);"
+           " float2 up = q + floor((float2(c) - g) * s.xy + 0.5f);"
+           " return uint2(max(select(dn, up, s.xy >= 1.0f), float2(0.0f))); }\n");  // (the GLSL helper's note, issue #30)
     sp(&s, "static inline float2 hx(uint v, uint swz) { if (swz == 1u) return float2(as_type<float>(v)); float2 h = float2(as_type<half2>(v)); return swz == 2u ? h.xx : swz == 3u ? h.yy : h; }\n");
     // merges on half2 lanes rather than with integer masks: on an M1 (macOS 15.0.1) the Metal compiler miscompiled
     // (old & 0xFFFF0000u) | lo in Link's body shader - the merged low half read back as a constant 512.0 and Link
@@ -3180,8 +3221,8 @@ void maxwell_disassemble(const uint8_t *code, size_t max_size, int stage, void *
 // time it was before emptied them with every update: a session of translation hitches); builds without it (tools,
 // tests) use their build time. A program with a BRX (its
 // jump table is read from past the code) or a header past max_size, and the debug switches, go uncached. On when the
-// runtime sets maxwell_disk_cache (not in the tools and tests); LARECOMP_NO_TRANSLATE_CACHE=1: off (and with
-// LARECOMP_SHADER_FLAT set, which changes the translations without changing the key).
+// runtime sets maxwell_disk_cache (not in the tools and tests); CEUS_NO_TRANSLATE_CACHE=1: off (and with
+// CEUS_SHADER_FLAT set, which changes the translations without changing the key).
 // (called under the runtime's translate lock, as the translator itself)
 bool maxwell_disk_cache;
 #ifdef SHADER_TRANSLATOR_ID
@@ -3216,22 +3257,29 @@ static void cache_open(void) {
     if ((f = fopen("cache/maxwell/build", "wb"))) { fwrite(cache_build, 1, sizeof cache_build, f); fclose(f); }
 }
 
+static bool cache_on;
+static void cache_init(void) {
+    cache_on = maxwell_disk_cache && !getenv("CEUS_NO_TRANSLATE_CACHE") && !getenv("CEUS_NO_DISCARD") &&
+               !getenv("CEUS_LANE_COMPUTE_ONLY") && !getenv("CEUS_BRX_ALL_LABELS") && !getenv("CEUS_SAVE_MSL");
+    if (cache_on) cache_open();
+}
 static uint64_t cache_key(const uint8_t *blob, size_t max_size, int stage, const ShaderKey *key) {
-    static int on = -1;
-    if (on < 0) {
-        on = maxwell_disk_cache && !getenv("LARECOMP_NO_TRANSLATE_CACHE") && !getenv("LARECOMP_NO_DISCARD") &&
-             !getenv("LARECOMP_LANE_COMPUTE_ONLY") && !getenv("LARECOMP_BRX_ALL_LABELS") && !getenv("LARECOMP_SAVE_MSL");
-        if (on) cache_open();
-    }
-    if (!on || !key || maxwell_dbg_code || maxwell_dbg_vs) return 0;
+    // (once, before any translation stores: the preparation's first translations run on several threads at once, and
+    // one emptying the folder while the others store lost their translations)
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, cache_init);
+    if (!cache_on || !key || maxwell_dbg_code || maxwell_dbg_vs) return 0;
     const uint8_t *code = code_start(blob, stage);
     if (max_size <= (size_t)(code - blob)) return 0;
     size_t end = code_end(blob, code, max_size);
     for (size_t i = 0; i < end; i++)
         if ((((const uint64_t *)code)[i] & 0xfff0000000000000ull) == 0xe250000000000000ull) return 0;  // BRX
     // (the straight-line switch is in the key: on and off translations of one shader differ, and a GPU that changes
-    // the default - AMD - or a player's LARECOMP_SHADER_FLAT must not load the other form)
-    uint64_t v[5] = {(uint64_t)stage, max_size, maxwell_gmem_base, maxwell_gmem_size, (uint64_t)maxwell_flat_on()};
+    // the default - AMD - or a player's CEUS_SHADER_FLAT must not load the other form)
+    // (the gmem table flag too: a translation made with it off has no table lookups, and once loaded from here it
+    // would stay the slow form - the folder is only emptied when the translator id changes)
+    uint64_t v[6] = {(uint64_t)stage, max_size, maxwell_gmem_base, maxwell_gmem_size, (uint64_t)maxwell_flat_on(),
+                     (uint64_t)maxwell_gmem_fast_gfx};
     uint64_t h = fnv(fnv(fnv(0xcbf29ce484222325ull, cache_build, sizeof cache_build), v, sizeof v), key, sizeof *key);
     h = fnv(h, blob, (size_t)(code - blob) + end * 8);
     return h ? h : 1;

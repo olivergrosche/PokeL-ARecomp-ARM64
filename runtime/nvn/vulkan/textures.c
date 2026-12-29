@@ -29,11 +29,11 @@ typedef struct { VkFormat vf; uint8_t expand_rgb, alpha_one; } VkFmt;
 
 // DEPTH24_STENCIL8 as itself where the GPU has it for everything the game does with depth (NVIDIA, Intel): half the
 // bytes of D32_SFLOAT_S8_UINT (4 instead of 8 per pixel) for every depth test, clear and copy - the game copies its
-// full-size depth twice a frame. AMD has no D24S8 attachments: D32S8 there (and on Metal). LARECOMP_VK_D24=0: D32S8.
+// full-size depth twice a frame. AMD has no D24S8 attachments: D32S8 there (and on Metal). CEUS_VK_D24=0: D32S8.
 static VkFormat depth24_stencil8(void) {
     static VkFormat f;
     if (!f) {
-        const char *e = ENV("LARECOMP_VK_D24");
+        const char *e = ENV("CEUS_VK_D24");
         VkFormatProperties p;
         vkGetPhysicalDeviceFormatProperties(g_vk.phys, VK_FORMAT_D24_UNORM_S8_UINT, &p);
         VkFormatFeatureFlags want = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
@@ -110,10 +110,10 @@ static VkFmt fmt_of(uint32_t f) {
     case 0x49: return (VkFmt){VK_FORMAT_BC4_UNORM_BLOCK};
     case 0x4A: return (VkFmt){VK_FORMAT_BC4_SNORM_BLOCK};
     case 0x4B: return (VkFmt){VK_FORMAT_BC5_UNORM_BLOCK};
-    // 0x4C = signed RGTC2; LARECOMP_BC5_UNORM=1 decodes it unsigned (see metal.m / notes/PLAN.md)
+    // 0x4C = signed RGTC2; CEUS_BC5_UNORM=1 decodes it unsigned (see metal.m / notes/PLAN.md)
     case 0x4C: {
         static int unorm = -1;  // (per texture lookup: getenv scans the environment, notably on Windows)
-        if (unorm < 0) unorm = getenv("LARECOMP_BC5_UNORM") != NULL;
+        if (unorm < 0) unorm = getenv("CEUS_BC5_UNORM") != NULL;
         return (VkFmt){unorm ? VK_FORMAT_BC5_UNORM_BLOCK : VK_FORMAT_BC5_SNORM_BLOCK};
     }
     case 0x4D: return (VkFmt){VK_FORMAT_BC7_UNORM_BLOCK};
@@ -205,7 +205,7 @@ uint64_t renderer_present_count(void);
 
 static bool tex_scalable(const NvnTexture *t) {
     static int off = -1;  // (per texture lookup: cached)
-    if (off < 0) off = getenv("LARECOMP_NO_SCALE") != NULL;
+    if (off < 0) off = getenv("CEUS_NO_SCALE") != NULL;
     if (off) return false;
     if (t->target != 1 || t->samples > 1 || !(t->flags & 8) || t->width < 32 || t->height < 16) return false;
     float a = (float)t->width / (float)t->height;
@@ -214,7 +214,7 @@ static bool tex_scalable(const NvnTexture *t) {
 
 // Shadow maps (square depth render targets, also arrays: Pokemon Z-A's cascades are 1024x1024 x 3) keep the game's size
 // at any render scale, so their texels get bigger on screen as the image gets sharper: soft, blocky shadow edges at
-// 1.5x-4x. F1 > Shadow resolution (shadow_resolution in the ini; LARECOMP_SHADOW_SCALE=<1-4> overrides it): they're
+// 1.5x-4x. F1 > Shadow resolution (shadow_resolution in the ini; CEUS_SHADOW_SCALE=<1-4> overrides it): they're
 // drawn at that many times the size instead, from the next start (the size is taken once, before the first one is
 // made). Shaders sample them with normalized coordinates (texel-based reads get the scale like the HD pack's textures:
 // renderer_texture_scale), and their passes' viewports follow it as for the scaled targets. A colour target drawn in
@@ -225,7 +225,7 @@ static bool tex_scalable(const NvnTexture *t) {
 static float tex_shadow_scale(const NvnTexture *t) {
     static int k = -1;
     if (k < 0) {
-        const char *e = getenv("LARECOMP_SHADOW_SCALE");
+        const char *e = getenv("CEUS_SHADOW_SCALE");
         k = e ? atoi(e) : g_settings.shadow_res;
         if (k < 1) k = 1;
         if (k > 4) k = 4;
@@ -255,7 +255,7 @@ void vk_level_change_check(void) {
     const char *lv = game_level_name();
     if (strncmp(lv, last, sizeof last - 1) != 0) {
         strlcpy(last, lv, sizeof last);
-        if (!strncmp(lv, "TelephoneBox", 12) || ENV("LARECOMP_CLEAR_ALL_LEVELS")) g_level_gen++;
+        if (!strncmp(lv, "TelephoneBox", 12) || ENV("CEUS_CLEAR_ALL_LEVELS")) g_level_gen++;
     }
 }
 
@@ -264,7 +264,7 @@ bool renderer_texture_frame_fresh(NvnTexture *t) {
     extern uint64_t renderer_exec_frame(void);
     uint64_t total_frames = renderer_exec_frame();  // (the frame being translated)
     if (!b || !b->scalable || b->frame_cleared == total_frames + 1) return false;
-    // LARECOMP_NO_FRAME_CLEAR skips the clear only while the contents cover the whole target: below 1x a frame draws
+    // CEUS_NO_FRAME_CLEAR skips the clear only while the contents cover the whole target: below 1x a frame draws
     // into part of it, and the rest would show what an earlier frame left there (issue #205: the upper part flickered)
     // (Dynamic: the contents cover the whole target only at the factor 1 - its render scale is the allocation's)
     if (g_vk.no_frame_clear && b->sx >= 1.0f && b->sy >= 1.0f && b->sx >= b->ax && b->sy >= b->ay) return false;
@@ -275,7 +275,7 @@ bool renderer_texture_frame_fresh(NvnTexture *t) {
 bool renderer_texture_level_fresh(NvnTexture *t) {
     TexBackend *b = t ? (TexBackend *)t->backend : NULL;
     static int keep = -1;
-    if (keep < 0) keep = ENV("LARECOMP_KEEP_TARGETS") != NULL;
+    if (keep < 0) keep = ENV("CEUS_KEEP_TARGETS") != NULL;
     if (!b || keep || b->level_gen == g_level_gen) return false;
     if (!b->scalable) { b->level_gen = g_level_gen; return false; }
     bool fresh = b->level_gen != 0;
@@ -315,18 +315,22 @@ void vk_image_init_layout(VkCommandBuffer cb, VkImage img, VkImageAspectFlags as
 typedef struct { VkImage img; VmaAllocation mem; VkImageView view; VkBuffer buf; VkDeviceMemory bmem; uint64_t seq; } Dead;
 static Dead *dead;
 static int ndead, cap_dead;
-static void views_forget(TexBackend *b);
+uint32_t vk_view_gen;  // bumped whenever a cached view may be destroyed (exec.c's per-frame texture memo)
+#include "view_cache.h"
 
 void vk_collect_dead(void) {
+    // defer() appends in submission order with a fixed margin. During a burst of
+    // texture allocations even the oldest entry may still be awaiting submission.
+    if (!ndead || dead[0].seq >= vk_pending_seq()) return;
     uint64_t done = vk_completed_seq();
-    int k = 0;
-    for (int i = 0; i < ndead; i++) {
-        if (dead[i].seq > done) { dead[k++] = dead[i]; continue; }
+    int i = 0;
+    for (; i < ndead && dead[i].seq <= done; i++) {
         if (dead[i].view) vkDestroyImageView(g_vk.dev, dead[i].view, NULL);
         else if (dead[i].buf) { vkDestroyBuffer(g_vk.dev, dead[i].buf, NULL); vkFreeMemory(g_vk.dev, dead[i].bmem, NULL); }
         else vmaDestroyImage(g_vk.vma, dead[i].img, dead[i].mem);
     }
-    ndead = k;
+    ndead -= i;
+    if (i && ndead) memmove(dead, dead + i, ndead * sizeof *dead);
 }
 
 // The sRGB / UNORM counterpart of a colour format (VK_FORMAT_UNDEFINED: none). (g_vk.lean_usage format lists)
@@ -440,8 +444,31 @@ static void create_image(NvnTexture *t, TexBackend *b) {
                             .extent = {tw, th, depth}, .mipLevels = levels, .arrayLayers = layers,
                             .samples = (VkSampleCountFlagBits)samples, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage,
                             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+    // An integrated GPU whose "video memory" is a small carve-out of the RAM (#281: Ryzen 7 5700U, heap 0 = 256 MB,
+    // budget 243 MB) got the game's ~4000 textures there anyway: 629 MB in it, 2.5x its budget, and after ~5 min a
+    // 6.4 s frame, corrupted draws and device lost. Such a GPU reads system memory the same way (it is all RAM), so
+    // there the textures stay within the heap's budget and the rest goes to system memory (VMA picks the next memory
+    // type). Only when the largest device-local heap is under 1 GB; CEUS_VK_TEX_BUDGET=0 off, =1 on any GPU.
+    static int within = -1;
+    if (within < 0) {
+        const char *e = getenv("CEUS_VK_TEX_BUDGET");
+        VkPhysicalDeviceMemoryProperties mp;
+        vkGetPhysicalDeviceMemoryProperties(g_vk.phys, &mp);
+        VkDeviceSize big = 0;
+        for (uint32_t h = 0; h < mp.memoryHeapCount; h++)
+            if ((mp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && mp.memoryHeaps[h].size > big) big = mp.memoryHeaps[h].size;
+        within = e ? atoi(e) != 0
+                   : g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && big < (1ull << 30);
+        if (within) LOG("[vk] textures kept within the video memory budget (largest device-local heap %llu MB): the rest in system memory\n",
+                        (unsigned long long)(big >> 20));
+    }
+    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+                                  .flags = within ? VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT : 0};
     VkResult r = vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL);
+    if (r != VK_SUCCESS && ai.flags) {  // (over every heap's budget: as before, wherever it fits)
+        ai.flags = 0;
+        r = vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL);
+    }
     if (r != VK_SUCCESS) {
         // (the Vulkan side too: a driver can refuse a format / usage / tiling combination with "out of device memory",
         // issue #45 - a GTX 1060 failing a 1920x1080 image with plenty of memory free)
@@ -475,7 +502,7 @@ static void create_image(NvnTexture *t, TexBackend *b) {
     // part only, and the game's blurs sample a few texels past it, where a new image holds whatever its memory held -
     // NaN / infinity in a float target among it, which the bloom chain spreads and keeps (a pure green band down the
     // right edge, issue #205; every window resize reallocates these images). Copies into them write only the contents'
-    // part, and with LARECOMP_NO_FRAME_CLEAR the per-frame clear is skipped. LARECOMP_NEW_TARGET_FILL=<r>,<g>,<b>,<a>
+    // part, and with CEUS_NO_FRAME_CLEAR the per-frame clear is skipped. CEUS_NEW_TARGET_FILL=<r>,<g>,<b>,<a>
     // (test): that colour instead of zeros.
     bool clear_color = !depthfmt && b->scalable && (ci.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
     if (depthfmt || clear_color) {
@@ -487,9 +514,9 @@ static void create_image(NvnTexture *t, TexBackend *b) {
             if (levels > 1 && (b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
                 // Levels below 0 of a depth image (Pokémon Z-A's GPU culling tests small / distant objects against coarse
                 // levels of its scene depth - a hierarchical-Z pyramid nothing here fills in): its depth is reversed, so
-                // 0 is far and hides nothing (1.0 culled the gate, lamp posts and planters). LARECOMP_HIZ_FAR=<value>.
+                // 0 is far and hides nothing (1.0 culled the gate, lamp posts and planters). CEUS_HIZ_FAR=<value>.
                 static float far = -1;
-                if (far < 0) far = ENV("LARECOMP_HIZ_FAR") ? (float)atof(ENV("LARECOMP_HIZ_FAR")) : 0.0f;
+                if (far < 0) far = ENV("CEUS_HIZ_FAR") ? (float)atof(ENV("CEUS_HIZ_FAR")) : 0.0f;
                 VkClearDepthStencilValue fv = {far, 0};
                 VkImageSubresourceRange r1 = {VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
                 rec_CmdClearDepthStencilImage(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, &fv, 1, &r1);
@@ -498,7 +525,7 @@ static void create_image(NvnTexture *t, TexBackend *b) {
             static int fill = -1;
             static VkClearColorValue fc;
             if (fill < 0) {
-                const char *e = getenv("LARECOMP_NEW_TARGET_FILL");
+                const char *e = getenv("CEUS_NEW_TARGET_FILL");
                 float *c = fc.float32;
                 fill = e && sscanf(e, "%f,%f,%f,%f", &c[0], &c[1], &c[2], &c[3]) == 4;
             }
@@ -523,7 +550,7 @@ void vk_defer_image(VkImage img, VmaAllocation mem) { defer((Dead){.img = img, .
 void vk_defer_view(VkImageView v) { defer((Dead){.view = v}); }
 void vk_defer_buffer(VkBuffer b, VkDeviceMemory m) { defer((Dead){.buf = b, .bmem = m}); }  // (raw memory, not VMA)
 
-void vk_dl_note_upload(void *img, uint32_t w, uint32_t h, uint32_t lv);  // (exec.c: LARECOMP_VK_DEVLOST_TRACE)
+void vk_dl_note_upload(void *img, uint32_t w, uint32_t h, uint32_t lv);  // (exec.c: CEUS_VK_DEVLOST_TRACE)
 
 static uint32_t level_w(const TexBackend *b, uint32_t lv) { uint32_t v = b->width >> lv; return v ? v : 1; }
 static uint32_t level_h(const TexBackend *b, uint32_t lv) { uint32_t v = b->height >> lv; return v ? v : 1; }
@@ -624,16 +651,16 @@ void vk_textures_reset(void) {
 
 // ================================================================== HD texture packs
 // A game texture is known by hash_full of its bytes as the game wrote them (deterministic: the same texture has the
-// same name in every run). LARECOMP_TEX_DUMP=1 (or setting tex_dump) saves each 2D colour texture the game uploads, as
-// it decodes (BCn / ASTC through the GPU), to textures/dump/<hash>.png - feed those to an upscaler (tools/za/
+// same name in every run). CEUS_TEX_DUMP=1 (or setting tex_dump) saves each 2D colour texture the game uploads, as
+// it decodes (BCn / ASTC through the GPU), to textures/dump/<hash>.png - feed those to an upscaler (tools/ceus/
 // upscale_textures.py) and put the results in textures/hd/<hash>.png: such a texture is then drawn from that image
 // instead (any size; RGBA8, mipmaps made here), the shaders told its size over the game's as for render targets at the
 // internal resolution (texel fetches and size queries stay in the game's units). Textures the game rewrites go back to
-// its own data. Setting tex_hd = 0 / LARECOMP_TEX_HD=0: packs off; F1 > Textures switches them while playing.
-// A pack texture can also be <hash>.dds (BC7 / BC1 / BC3 with its mip levels, as tools/za/hd_pack.py makes them):
+// its own data. Setting tex_hd = 0 / CEUS_TEX_HD=0: packs off; F1 > Textures switches them while playing.
+// A pack texture can also be <hash>.dds (BC7 / BC1 / BC3 with its mip levels, as tools/ceus/hd_pack.py makes them):
 // smaller in GPU memory and quicker to load than a PNG, and preferred when both are there.
 // The same way, whatever the HD setting: the game's own button icons relabelled for the prompts' style
-// (textures/prompts/<style>, runtime/hle/pl.c pl_prompt_set; made by tools/za/prompt_textures.py), ahead of the pack.
+// (textures/prompts/<style>, runtime/hle/pl.c pl_prompt_set; made by tools/ceus/prompt_textures.py), ahead of the pack.
 static int hd_on = -1, hd_dump = -1;
 // sorted hashes of <dir>/*.png, *.dds over a set's folders (h first: hd_cmp compares a key's or an entry's first 8 bytes)
 typedef struct { uint64_t h; int dir; } HdHash;
@@ -668,7 +695,7 @@ static void hd_scan(HdSet *s, const char *dir) {
     LOG("[tex] %d textures in %s\n", s->n - n0, dir);
 }
 
-// Pokémon Legends: Arceus button icons by binding (tools/pla/prompt_glyphs.py): textures/prompts/<set>/<slot>-<pad>/
+// Pokémon Legends: Arceus button icons by binding (tools/ceus/prompt_glyphs.py): textures/prompts/<set>/<slot>-<pad>/
 // redraws the icons of Switch button <slot> with the symbol of the controller button bound to it now - the overlays
 // (textures/prompts/<set>/romfs, runtime/services/fs.c) are icon mods made for one layout each (Xbox by position:
 // A shown as B; PlayStation: A as cross), so with bind_pad_a = south an Xbox player was told to press B while A
@@ -693,9 +720,9 @@ static void hd_scan_bound_icons(HdSet *s, const char *set) {
 
 static void hd_init(void) {
     if (hd_on >= 0) return;
-    const char *e = ENV("LARECOMP_TEX_HD");
+    const char *e = ENV("CEUS_TEX_HD");
     hd_on = e ? atoi(e) != 0 : g_settings.tex_hd;
-    e = ENV("LARECOMP_TEX_DUMP");
+    e = ENV("CEUS_TEX_DUMP");
     hd_dump = e ? atoi(e) != 0 : g_settings.tex_dump;
     if (hd_dump) { SDL_CreateDirectory("textures"); SDL_CreateDirectory("textures/dump"); }
     extern const char *pl_prompt_set(void);
@@ -861,8 +888,8 @@ static bool hd_load_dds(NvnTexture *t, TexBackend *b, uint64_t h, const char *pa
 // looked up in the pack again (the next upload check rehashes it)
 static void hd_switch(void) {
     static int last = -1;
-    static long flip_at = -2;  // (tests: LARECOMP_TEX_HD_FLIP=<frame> switches the setting at that frame, as F1 would)
-    if (flip_at == -2) { const char *e = ENV("LARECOMP_TEX_HD_FLIP"); flip_at = e ? atol(e) : -1; }
+    static long flip_at = -2;  // (tests: CEUS_TEX_HD_FLIP=<frame> switches the setting at that frame, as F1 would)
+    if (flip_at == -2) { const char *e = ENV("CEUS_TEX_HD_FLIP"); flip_at = e ? atol(e) : -1; }
     if (flip_at >= 0 && vk_frame_counter() == (uint64_t)flip_at) g_settings.tex_hd = !g_settings.tex_hd;
     hd_init();
     if (last < 0) { last = g_settings.tex_hd; return; }
@@ -984,7 +1011,7 @@ static void upload_pending(TexBackend *b) {
 // were each unpacked (block-linear -> linear rows) into the upload ring on the spot. The copy into the image is
 // recorded right away but runs on the GPU only after its submission, so the unpacking only has to be done by then: the
 // plain cases (no RGB expansion, ASTC decode or texture patch) are queued here, and vk_tex_unpack_finish (exec.c
-// vk_submit_extra, before the submission) runs the queue on a few threads. LARECOMP_TEX_UNPACK_THREADS=<n>: how many
+// vk_submit_extra, before the submission) runs the queue on a few threads. CEUS_TEX_UNPACK_THREADS=<n>: how many
 // (default half the CPU's, at most 6; 0: on the spot, as before).
 typedef struct { const uint8_t *src; uint8_t *dst; uint32_t wb, hb, d, bpb, bh, bd, row, stride; bool linear; } Unpack;
 static Unpack *up_q;
@@ -1000,7 +1027,7 @@ static uint32_t up_gen;
 static int unpack_threads(void) {
     static int n = -1;
     if (n < 0) {
-        const char *e = ENV("LARECOMP_TEX_UNPACK_THREADS");
+        const char *e = ENV("CEUS_TEX_UNPACK_THREADS");
         int cores = plat_cpu_count() > 0 ? plat_cpu_count() : SDL_GetNumLogicalCPUCores();
         // Scaled for multi-core workstations (Intel Xeon 24+ threads -> 10, 16+ -> 8, 8-thread Ryzen 3 PRO 4350G -> 4):
         int max_t = cores >= 24 ? 10 : (cores >= 16 ? 8 : (cores >= 8 ? 4 : 3));
@@ -1084,23 +1111,27 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
     if (full_hash_budget_frame != frame) { full_hash_budget_frame = frame; full_hash_budget = 4 << 20; }
     const uint8_t *mem = (const uint8_t *)(uintptr_t)t->addr;
     static int always_full = -1;
-    if (always_full < 0) always_full = ENV("LARECOMP_TEX_FULLHASH") ? 1 : 0;
+    if (always_full < 0) always_full = ENV("CEUS_TEX_FULLHASH") ? 1 : 0;
     bool full = b->dynamic || !b->uploaded || always_full;
     // (safety net: a full hash now and then. Every 600 frames - 10 s at 60 fps: since the page tracking covers the textures
     // outside the guest memory window too (exec.c pages_changed_outside), it rehashed up to 150 MB a second, finding
-    // nothing. LARECOMP_TEX_RECHECK=<frames>: another interval)
+    // nothing. CEUS_TEX_RECHECK=<frames>: another interval)
     static long recheck = -1;
-    if (recheck < 0) recheck = ENV("LARECOMP_TEX_RECHECK") ? atol(ENV("LARECOMP_TEX_RECHECK")) : 3600;
-    bool periodic = recheck > 0 && frame - b->full_frame >= (uint64_t)recheck && full_hash_budget >= total;
-    if (!full && periodic) { full = true; full_hash_budget -= total; }
+    if (recheck < 0) recheck = ENV("CEUS_TEX_RECHECK") ? atol(ENV("CEUS_TEX_RECHECK")) : 3600;
+    // (a texture bigger than the 4 MB budget gets it whole when it is the frame's first: before, it could never have
+    // its safety-net hash. The budget saturates at 0 - a wrap made it unlimited for the rest of the frame. Upstream 8a7e39c)
+#define TEX_BUDGET_TAKE(n) (full_hash_budget = full_hash_budget > (n) ? full_hash_budget - (n) : 0)
+    bool budget_ok = full_hash_budget >= total || full_hash_budget == (4u << 20);
+    bool periodic = recheck > 0 && frame - b->full_frame >= (uint64_t)recheck && budget_ok;
+    if (!full && periodic) { full = true; TEX_BUDGET_TAKE(total); }
     bool identified_now = !b->tp;  // (button prompts / Hero Mode icon: re-uploaded when their look changes)
     if (identified_now) b->tp = texpatch_marker(t);
     bool restyle = b->tp > 0 && b->tp <= TEXPATCH_RECOLOUR_BASE && b->uploaded && b->tp_gen != texpatch_generation();
     // The OS's page write tracking (exec.c vk_pages_changed, shared with the vertex cache): texture memory the CPU
     // hasn't written since the last check is not hashed at all (dynamic textures were fully hashed every frame,
-    // ~2.4 MB a frame in the overworld). The periodic full hash stays as a safety net. LARECOMP_VK_TEX_WATCH=0: off.
+    // ~2.4 MB a frame in the overworld). The periodic full hash stays as a safety net. CEUS_VK_TEX_WATCH=0: off.
     static int watch = -1;
-    if (watch < 0) { const char *e = ENV("LARECOMP_VK_TEX_WATCH"); watch = !e || atoi(e) != 0; }
+    if (watch < 0) { const char *e = ENV("CEUS_VK_TEX_WATCH"); watch = !e || atoi(e) != 0; }
     bool tracked_clean = false;  // (the tracking said unwritten: a full hash that finds a change means it missed one)
     if (watch && !always_full) {
         extern int vk_pages_changed(uint64_t addr, uint64_t size, uint32_t since, uint32_t *now);
@@ -1108,16 +1139,21 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
         int ch = vk_pages_changed(t->addr, total, b->wgen, &now);
         if (ch > 0) prof_tex_watch_written++;
         else if (ch < 0) prof_tex_watch_unknown++, prof_tex_watch_gpu += ch == -2;
-        if (ch >= 0) {
+        if (ch > 0 && !full && b->uploaded) {
+            // Written since the last check: the sparse sample (8 bytes in 2048) can miss the change, and the generation
+            // would be used up - the texture stale for good. A full hash when the budget allows, else the write is kept
+            // for the next check (its generation not taken) and only the sample is compared now.
+            if (full_hash_budget >= total || full_hash_budget == (4u << 20)) { full = true; TEX_BUDGET_TAKE(total); b->wgen = now; }
+        } else if (ch >= 0) {
             b->wgen = now;
             if (!ch && b->uploaded && !restyle) {
                 if (!periodic) { prof_tex_watch_skips++; return; }
                 tracked_clean = true;
-                if (b->dynamic) full_hash_budget -= total;  // (the others took theirs above)
+                if (b->dynamic) TEX_BUDGET_TAKE(total);  // (the others took theirs above)
             }
         }
     }
-    bool fast = tex_fast_hash();  // (runtime/nvn/tex_hash.h; LARECOMP_TEX_FASTHASH=0: the previous hashes)
+    bool fast = tex_fast_hash();  // (runtime/nvn/tex_hash.h; CEUS_TEX_FASTHASH=0: the previous hashes)
     if (!full && !restyle) {
         prof_tex_samples++;
         uint64_t sh = fast ? tex_hash_sample(mem, total) : fnv_sample(mem, total);
@@ -1222,6 +1258,8 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
     }
 }
 
+#undef TEX_BUDGET_TAKE
+
 TexBackend *vk_tex(NvnTexture *t, bool for_render) {
     TexBackend *b = tex_backend(t);
     if (b->pending_rgba) upload_pending(b);
@@ -1240,7 +1278,7 @@ TexBackend *vk_tex(NvnTexture *t, bool for_render) {
 // loading it, ~5 s before the battle's first frame draws 870 of them (125 MB: a 135 ms frame), and meanwhile the
 // render thread waits through the game's loading (now a 57 ms frame). Its first use checks it again (upload_texture:
 // data the game wrote after registering it is uploaded then). Costs GPU memory for registered textures never drawn
-// (Z-A: ~950 MB of ours instead of ~600). LARECOMP_TEX_PREFETCH=0: off.
+// (Z-A: ~950 MB of ours instead of ~600). CEUS_TEX_PREFETCH=0: off.
 void backend_prefetch_texture(NvnTexture *t) {
     TexBackend *b = tex_backend(t);
     if (b->uploaded || b->gpu_owned) return;
@@ -1323,31 +1361,16 @@ static bool upload_nv12_now(NvnTexture *t, const void *nv12, uint32_t w, uint32_
 }
 
 // ================================================================== views
-#define VIEW_TAB 16384
-typedef struct { TexBackend *b; uint64_t k1, k2; VkImageView view; } ViewEnt;
-static ViewEnt view_tab[VIEW_TAB];
-
 // Views may still be referenced by submitted or pending work: destroyed once that has completed.
 void vk_views_forget(TexBackend *b) { views_forget(b); }
-uint32_t vk_view_gen;  // bumped whenever a cached view may be destroyed (exec.c's per-frame texture memo)
-static void views_forget(TexBackend *b) {
-    vk_view_gen++;
-    for (int i = 0; i < VIEW_TAB; i++)
-        if (view_tab[i].b == b) { defer((Dead){.view = view_tab[i].view}); view_tab[i].b = NULL; view_tab[i].view = VK_NULL_HANDLE; }
-}
 
 VkImageView vk_image_view(TexBackend *b, VkImageViewType type, VkFormat fmt, uint32_t lv0, uint32_t nlv, uint32_t ly0,
                           uint32_t nly, VkComponentMapping sw, VkImageAspectFlags aspect) {
     fmt = vk_view_format(b, fmt);  // (g_vk.lean_usage: only the listed formats)
     uint64_t k1 = (uint64_t)type | (uint64_t)fmt << 8 | (uint64_t)lv0 << 40 | (uint64_t)nlv << 48 | (uint64_t)aspect << 56;
     uint64_t k2 = (uint64_t)ly0 | (uint64_t)nly << 16 | (uint64_t)sw.r << 32 | (uint64_t)sw.g << 40 | (uint64_t)sw.b << 48 | (uint64_t)sw.a << 56;
-    uint64_t h = ((uint64_t)(uintptr_t)b * 0x9E3779B97F4A7C15ull) ^ (k1 * 0xC2B2AE3D27D4EB4Full) ^ (k2 * 0x165667B19E3779F9ull);
-    uint32_t slot = (uint32_t)(h ^ (h >> 32)) & (VIEW_TAB - 1);
-    for (int probe = 0; probe < 16; probe++, slot = (slot + 1) & (VIEW_TAB - 1)) {
-        ViewEnt *e = &view_tab[slot];
-        if (e->b == b && e->k1 == k1 && e->k2 == k2) return e->view;
-        if (!e->b) break;
-    }
+    VkImageView cached = view_find(b, k1, k2);
+    if (cached) return cached;
     extern uint64_t prof_views_created;
     prof_views_created++;
     VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = b->image, .viewType = type,
@@ -1358,9 +1381,7 @@ VkImageView vk_image_view(TexBackend *b, VkImageViewType type, VkFormat fmt, uin
         if (nfail++ < 20) LOG("[vk] view failed: type %d fmt %d (image fmt %d) levels %u+%u layers %u+%u\n", type, fmt, b->format, lv0, nlv, ly0, nly);
         return VK_NULL_HANDLE;
     }
-    ViewEnt *e = &view_tab[slot];
-    if (e->b) { defer((Dead){.view = e->view}); vk_view_gen++; }  // evict (16 probes taken)
-    *e = (ViewEnt){b, k1, k2, v};
+    view_insert(b, k1, k2, v);
     return v;
 }
 
@@ -1535,7 +1556,7 @@ VkImageView vk_dummy_view(int textype) {
     VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &b->image, &b->mem, NULL));
     VkCommandBuffer cb = vk_upload_cmd();
     vk_image_init_layout(cb, b->image, VK_IMAGE_ASPECT_COLOR_BIT);
-    float dv = ENV("LARECOMP_DUMMY_WHITE") ? 1.0f : 0.0f;  // (debug: white dummies)
+    float dv = ENV("CEUS_DUMMY_WHITE") ? 1.0f : 0.0f;  // (debug: white dummies)
     VkClearColorValue zero = {{dv, dv, dv, dv}};
     VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, cube ? 6 : 1};
     rec_CmdClearColorImage(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
@@ -1621,7 +1642,7 @@ VkImageView vk_dummy_depth_view(int textype) {
 // destroyed once the submissions that may use it are done), so changing render scales don't pile up images. Only the
 // image is kept: its view comes from the view table on each use, like a game target's (a cached handle could be
 // evicted from that table and destroyed under us). Called by the translating thread only (the render thread, or the
-// game's GPU thread with LARECOMP_RENDER_THREAD=0), as vk_dummy_view and the view table are.
+// game's GPU thread with CEUS_RENDER_THREAD=0), as vk_dummy_view and the view table are.
 VkImageView vk_dummy_color_view(uint32_t w, uint32_t h, uint32_t samples) {
     static TexBackend imgs[5];  // samples 1, 2, 4, 8, 16
     int k = 0;
@@ -1669,7 +1690,7 @@ static VkCompareOp compare_op(uint32_t f) {
 //    for the nearest level (trilinear: no visible bands where the ground's detail steps down).
 //  - A frame drawn smaller than its place in the window (25-75%, Dynamic's lower steps, upscaled by FSR or bilinear):
 //    the textures' mip bias by log2 of the ratio, in half steps down to -2, so their detail is the window's, as
-//    upscalers ask. Only the game's material samplers (sample_bias_ok). LARECOMP_NO_LOD_BIAS=1: off.
+//    upscalers ask. Only the game's material samplers (sample_bias_ok). CEUS_NO_LOD_BIAS=1: off.
 static uint32_t samp_gen = 1;
 static float samp_bias;  // (<= 0)
 static bool samp_high;
@@ -1677,7 +1698,7 @@ static bool samp_high;
 // (render thread, each presented frame: device.c) ratio = the frame's lines per window line of its image
 void vk_sampler_settings(double ratio) {
     static int off = -1;
-    if (off < 0) off = ENV("LARECOMP_NO_LOD_BIAS") != NULL;
+    if (off < 0) off = ENV("CEUS_NO_LOD_BIAS") != NULL;
     float bias = off || !(ratio > 0 && ratio < 1) ? 0 : fmaxf(-2.0f, roundf((float)log2(ratio) * 2) / 2);
     if (bias == samp_bias && g_settings.aniso16 == samp_high) return;
     LOG("[vk] samplers: mip bias %.1f, texture filtering %s\n", bias, g_settings.aniso16 ? "high" : "game's");
@@ -1751,14 +1772,14 @@ static VkSampler sampler_make(const NvnSamplerDesc *d) {
         si.maxAnisotropy = 16;
     }
     static float lodmin = -1;
-    if (lodmin < 0) lodmin = ENV("LARECOMP_LOD_MIN") ? (float)atof(ENV("LARECOMP_LOD_MIN")) : 0;
+    if (lodmin < 0) lodmin = ENV("CEUS_LOD_MIN") ? (float)atof(ENV("CEUS_LOD_MIN")) : 0;
     if (lodmin > 0 && mf > 1) si.minLod = fmaxf(si.minLod, lodmin);
     static int stest = -1;
-    if (stest < 0) stest = ENV("LARECOMP_SAMPLER_TEST") != NULL;
+    if (stest < 0) stest = ENV("CEUS_SAMPLER_TEST") != NULL;
     if (stest && mf > 1) { si.minLod = 0; si.maxLod = VK_LOD_CLAMP_NONE; si.anisotropyEnable = VK_TRUE; si.maxAnisotropy = 16; }
     if (d->compare_mode) {
         si.compareEnable = VK_TRUE;
-        si.compareOp = ENV("LARECOMP_NO_SHADOW") ? VK_COMPARE_OP_ALWAYS : compare_op(d->compare_func);
+        si.compareOp = ENV("CEUS_NO_SHADOW") ? VK_COMPARE_OP_ALWAYS : compare_op(d->compare_func);
     }
     VkSamplerCustomBorderColorCreateInfoEXT cb = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT};
     if (border) {
@@ -1785,7 +1806,7 @@ static VkSampler sampler_make(const NvnSamplerDesc *d) {
     }
     VkSampler s;
     VK_CHECK(vkCreateSampler(g_vk.dev, &si, NULL, &s));
-    if (ENV("LARECOMP_LOG_SAMPLERS")) {  // (diagnostics: the samplers made, and the mip bias each got)
+    if (ENV("CEUS_LOG_SAMPLERS")) {  // (diagnostics: the samplers made, and the mip bias each got)
         static int n;
         if (n++ < 400) LOG("[smp] min %u mag %u aniso %.0f bias %.2f lod %.1f-%.1f cmp %u red %u wrap %u%u -> extra %.1f\n",
                            d->min_filter, d->mag_filter, d->max_aniso, d->lod_bias, d->lod_min, d->lod_max, d->compare_mode,

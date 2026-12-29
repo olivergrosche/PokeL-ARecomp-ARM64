@@ -84,6 +84,44 @@ static void mkdirs(const char *path) {
     mkdir(p, 0755);
 }
 
+// The button icons the release ships (textures/prompts: relabelled icons and their romfs overlays, read relative to the
+// data folder by runtime/nvn/vulkan/textures.c, services/fs.c, hle/pl.c) are next to the executable. On Windows that is
+// the data folder; the Linux AppImage's data folder is elsewhere (and the image is mounted at a new path every run), so
+// Xbox / PlayStation icons never showed there - the game's own Switch letters instead. Copied into the data folder:
+// every shipped file that is missing there or has another size (a new release's), nothing else touched (what the
+// start screen's helper writes next to them stays). Same folder (Windows, a source checkout): nothing to do.
+static void copy_tree_missing(const char *src, const char *dst, int *copied) {
+    DIR *d = opendir(src);
+    if (!d) return;
+    mkdirs(dst);
+    for (struct dirent *de; (de = readdir(d));) {
+        if (de->d_name[0] == '.') continue;
+        char s[1100], t[1100];
+        snprintf(s, sizeof s, "%s" SEP "%s", src, de->d_name);
+        snprintf(t, sizeof t, "%s" SEP "%s", dst, de->d_name);
+        struct stat ss, ts;
+        if (stat(s, &ss)) continue;
+        if (S_ISDIR(ss.st_mode)) { copy_tree_missing(s, t, copied); continue; }
+        if (!stat(t, &ts) && ts.st_size == ss.st_size) continue;
+        FILE *in = fopen(s, "rb"), *out = in ? fopen(t, "wb") : NULL;
+        char buf[65536];
+        size_t k;
+        while (out && (k = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, k, out);
+        if (in) fclose(in);
+        if (out) fclose(out), (*copied)++;
+    }
+    closedir(d);
+}
+static void sync_bundled_prompts(void) {
+    char src[1100], a[1100], b[1100];
+    if (!rt_resource("textures" SEP "prompts", NULL, src, sizeof src) || !is_dir(src)) return;
+    mkdirs("textures");
+    if (resolve(src, a, sizeof a) && resolve("textures" SEP "prompts", b, sizeof b) && !strcmp(a, b)) return;
+    int copied = 0;
+    copy_tree_missing(src, "textures" SEP "prompts", &copied);
+    if (copied) fprintf(stderr, "[paths] button icons: %d file(s) copied from %s\n", copied, src);
+}
+
 static bool writable(const char *dir) {
     char t[1100];
     snprintf(t, sizeof t, "%s" SEP ".write_test", dir);
@@ -96,7 +134,7 @@ static bool writable(const char *dir) {
 
 static void fail(const char *msg) {
     fprintf(stderr, "%s\n", msg);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "PLA Recomp", msg, NULL);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Ceus", msg, NULL);
     exit(1);
 }
 
@@ -105,11 +143,11 @@ bool rt_dev_mode(void) { return g_dev; }
 
 // ---- where the data folder is: the platform's folder, or another one a pointer file there names
 #define POINTER_FILE "data_root.txt"            // in the platform's folder: the data folder's path (one line)
-#define NOTE_TO ".lasrecomp_move_to"            // in a move's source until it switched: where the copy went
-#define NOTE_FROM ".lasrecomp_move_from"        // in a move's destination: the old folder, still to be emptied
-#define MARK_PARTIAL ".lasrecomp_incomplete"    // in a move's destination until its copy was checked
+#define NOTE_TO ".ceus_move_to"            // in a move's source until it switched: where the copy went
+#define NOTE_FROM ".ceus_move_from"        // in a move's destination: the old folder, still to be emptied
+#define MARK_PARTIAL ".ceus_incomplete"    // in a move's destination until its copy was checked
 // What a data folder holds (and a move takes along). Logs stay where they are.
-static const char *const DATA_ENTRIES[] = {"save", "rando", "larecomp.ini", "fonts", "gamecontrollerdb.txt", "cache",
+static const char *const DATA_ENTRIES[] = {"save", "rando", "ceus.ini", "fonts", "gamecontrollerdb.txt", "cache",
                                            "extracted"};
 #define N_ENTRIES (sizeof DATA_ENTRIES / sizeof *DATA_ENTRIES)
 static char g_home[1024];  // the platform's folder (where POINTER_FILE lives)
@@ -122,17 +160,22 @@ static void exe_dir(char *out, size_t n) {
     if (s) *s = 0;
 }
 
-// The platform's data folder. LARECOMP_DATA_HOME (tests) stands in for it.
+// The platform's data folder. CEUS_DATA_HOME (tests) stands in for it.
 static void default_home(char *root, size_t n) {
-    const char *t = getenv("LARECOMP_DATA_HOME");
+    const char *t = getenv("CEUS_DATA_HOME");
     if (t && *t) { snprintf(root, n, "%s", t); return; }
 #ifdef _WIN32
     exe_dir(root, n);
 #elif defined(__linux__)
-    // (the AppImage is read-only): $XDG_DATA_HOME/plarecomp, ~/.local/share/plarecomp by default (Pokémon Legends: Arceus)
+    // (the AppImage is read-only): $XDG_DATA_HOME/ceus, ~/.local/share/ceus by default (Pokémon Legends: Arceus)
     const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-    if (xdg && *xdg == '/') snprintf(root, n, "%s/plarecomp", xdg);
-    else snprintf(root, n, "%s/.local/share/plarecomp", home && *home ? home : "/tmp");
+    const char *base = xdg && *xdg == '/' ? xdg : home && *home ? home : "/tmp";
+    const char *suffix = base == xdg ? "" : "/.local/share";
+    snprintf(root, n, "%s%s/ceus", base, suffix);
+    // Reuse an existing installation in place, including its custom data pointer and saves.
+    char legacy[1024];
+    if (!exists(root) && (size_t)snprintf(legacy, sizeof legacy, "%s%s/plarecomp", base, suffix) < sizeof legacy &&
+        is_dir(legacy)) snprintf(root, n, "%s", legacy);
 #else
     const char *home = getenv("HOME");
     snprintf(root, n, "%s/Library/Application Support/" RT_BUNDLE_ID, home && *home ? home : "/tmp");
@@ -217,9 +260,40 @@ static bool pointer_root(const char *home, char *out, size_t n) {
     return true;
 }
 
+// Dittobyte sets CEUS_DATA. Also recognize shortcuts to ceus/versions/<tag>/Ceus.exe or Ceus.AppImage
+// so --play from a managed installation uses the same saves even without the launcher's environment.
+void rt_detect_launcher_data(void) {
+    if (getenv("CEUS_DATA") || getenv("CEUS_DATA_HOME")) return;
+    char path[1024], marker[1100], data[1100];
+#ifdef __linux__
+    const char *app = getenv("APPIMAGE");
+    if (app && app[0] == '/') {
+        if (SDL_strlcpy(path, app, sizeof path) >= sizeof path) return;
+    } else
+#endif
+    if (!plat_exe_path(path, sizeof path)) return;
+    for (int i = 0; i < 3; i++) {
+        char *sep = strrchr(path, SEP[0]);
+        if (!sep || (i == 2 && !path_eq(sep + 1, "versions"))) return;
+        *sep = 0;
+    }
+    const char *leaf = strrchr(path, SEP[0]);
+    if (!leaf || !path_eq(leaf + 1, "ceus")) return;
+    join(marker, sizeof marker, path, "current.json");
+    if (!exists(marker)) return;
+    join(data, sizeof data, path, "data");
+    setenv("CEUS_DATA", data, 1);
+}
+
+// Keep launcher-managed data outside of the versioned installation.
+static const char *data_root_env(void) {
+    const char *e = getenv("CEUS_DATA");
+    return e && *e ? e : NULL;
+}
+
 bool rt_data_root_early(char *out, size_t n) {
-    const char *env = getenv("LARECOMP_DATA_ROOT");
-    if (env && *env) return (size_t)snprintf(out, n, "%s", env) < n;
+    const char *env = data_root_env();
+    if (env) return (size_t)snprintf(out, n, "%s", env) < n;
     if (is_dir("extracted")) return false;  // (dev mode)
     char home[1024];
     default_home(home, sizeof home);
@@ -292,8 +366,8 @@ void rt_paths_init(void) {
     exe_dir(g_exe_dir, sizeof g_exe_dir);
     default_home(g_home, sizeof g_home);
     char root[1024];
-    const char *env = getenv("LARECOMP_DATA_ROOT");
-    if (env && *env) snprintf(root, sizeof root, "%s", env);
+    const char *env = data_root_env();
+    if (env) snprintf(root, sizeof root, "%s", env);
     else if (is_dir("extracted")) snprintf(root, sizeof root, "%s", g_start), g_dev = true;  // dev / portable: as before
     else {
         snprintf(root, sizeof root, "%s", g_home);
@@ -301,12 +375,12 @@ void rt_paths_init(void) {
         while (pointer_root(g_home, ptr, sizeof ptr)) {  // another folder chosen on the start screen
             if (is_dir(ptr) && writable(ptr)) { snprintf(root, sizeof root, "%s", ptr); break; }
             char msg[1400];
-            snprintf(msg, sizeof msg, "LAS Recomp's data folder isn't available:\n%s\n\nIf it's on a drive that isn't "
+            snprintf(msg, sizeof msg, "Ceus's data folder isn't available:\n%s\n\nIf it's on a drive that isn't "
                      "connected, connect it and try again.", ptr);
             const SDL_MessageBoxButtonData b[] = {{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Try again"},
                                                   {0, 1, "Use the default folder"},
                                                   {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 2, "Quit"}};
-            const SDL_MessageBoxData box = {SDL_MESSAGEBOX_WARNING, NULL, "LAS Recomp", msg, 3, b, NULL};
+            const SDL_MessageBoxData box = {SDL_MESSAGEBOX_WARNING, NULL, "Ceus", msg, 3, b, NULL};
             int k = 2;
             if (!SDL_ShowMessageBox(&box, &k)) fprintf(stderr, "%s\n", msg);
             if (k == 2) exit(1);
@@ -321,31 +395,28 @@ void rt_paths_init(void) {
     char msg[1400];
     if (!is_dir(root) || !writable(root) || chdir(root) != 0) {
 #ifdef _WIN32
-        snprintf(msg, sizeof msg, "PLA Recomp can't write to its folder:\n%s\n\nIt keeps game files and saves "
-                 "next to the program. Move the \"PLA Recomp\" folder somewhere you can write to (e.g. Documents or "
+        snprintf(msg, sizeof msg, "Ceus can't write to its folder:\n%s\n\nIt keeps game files and saves "
+                 "next to the program. Move the \"Ceus\" folder somewhere you can write to (e.g. Documents or "
                  "Desktop, not Program Files) and start it again.", root);
 #else
-        snprintf(msg, sizeof msg, "PLA Recomp can't write to its data folder:\n%s", root);
+        snprintf(msg, sizeof msg, "Ceus can't write to its data folder:\n%s", root);
 #endif
         fail(msg);
     }
     if (!getcwd(g_root, sizeof g_root)) snprintf(g_root, sizeof g_root, "%s", root);
     fprintf(stderr, "[paths] data: %s\n", g_root);
     if (!g_dev && !(env && *env)) finish_moves(g_root, NULL);
-    // Pokémon Z-A's release settings (the upscaler, the anti-aliasing, video_recommended = auto...): the app ships them
-    // as za-default.ini (tools/za/dist.sh, dist-linux.sh) and a first run copies them into the data folder as the
-    // player's larecomp.ini. The release zip no longer holds a larecomp.ini, so unzipping a new version over an install
-    // keeps the player's settings (Windows: the zip used to replace them). Not with LARECOMP_SETTINGS (test runs); a
-    // source checkout has no za-default.ini next to its executable, so nothing is copied there.
-    char def[1100];
-    if (!getenv("LARECOMP_SETTINGS") && !exists("larecomp.ini") && rt_resource("za-default.ini", NULL, def, sizeof def)) {
-        FILE *in = fopen(def, "rb"), *out = in ? fopen("larecomp.ini", "wb") : NULL;
-        char buf[4096];
-        size_t k;
-        while (out && (k = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, k, out);
-        if (in) fclose(in);
-        if (out) fclose(out), fprintf(stderr, "[paths] first run: the release's settings from %s\n", def);
+    // Import settings once without replacing the original. A partial copy must never become the active config.
+    if (!getenv("CEUS_SETTINGS") && !exists("ceus.ini")) {
+        char def[1100];
+        const char *src = exists("larecomp.ini") ? "larecomp.ini" :
+            rt_resource("ceus-default.ini", NULL, def, sizeof def) ? def : NULL;
+        if (src && (!SDL_CopyFile(src, "ceus.ini.import") || rename("ceus.ini.import", "ceus.ini") != 0)) {
+            remove("ceus.ini.import");
+            fprintf(stderr, "[paths] could not initialize ceus.ini from %s\n", src);
+        }
     }
+    sync_bundled_prompts();
 }
 
 const char *rt_data_root(void) { return g_root; }
@@ -358,7 +429,7 @@ bool rt_resource(const char *name, const char *dev_rel, char *out, size_t n) {
     }
     if (dev_rel) {
         snprintf(c[2], sizeof c[2], "%s" SEP "%s", g_start, dev_rel);
-        snprintf(c[3], sizeof c[3], "%s" SEP ".." SEP "%s", g_exe_dir, dev_rel);  // build/lasrecomp -> repo root
+        snprintf(c[3], sizeof c[3], "%s" SEP ".." SEP "%s", g_exe_dir, dev_rel);  // build/ceus -> repo root
     }
     for (int i = 0; i < 4; i++)
         if (c[i][0] && exists(c[i])) return (size_t)snprintf(out, n, "%s", c[i]) < n;  // (as is: a venv python must stay a link)
@@ -370,7 +441,7 @@ bool rt_resource(const char *name, const char *dev_rel, char *out, size_t n) {
 // extractions left there (never read at run time).
 static const char *const GAME_FILES[] = {"exefs", "romfs", "romfs.bin", GAMELIB_NAME, GAMELIB_NAME ".id", ".gamebuild",
                                          ".zigcache", ".extract", "extract.log", "xci_secure", "nso_raw", "update_pfs",
-                                         ".DS_Store"};
+                                         ".ceus-import", "recomp_state.ini", "import.log", ".DS_Store"};
 
 // <data root>/extracted with links resolved (false: no data root, or it can't be resolved)
 static bool game_dir_want(char *want, size_t n) {
@@ -476,8 +547,7 @@ unsigned long long rt_game_files_size(const char *game_dir) {
 
 // ---- choosing another data folder, moving the data there (the start screen: runtime/ui/launcher.mm)
 const char *rt_data_root_fixed(void) {
-    const char *env = getenv("LARECOMP_DATA_ROOT");
-    if (env && *env) return "Set by LARECOMP_DATA_ROOT.";
+    if (getenv("CEUS_DATA") && *getenv("CEUS_DATA")) return "Set by CEUS_DATA.";
     if (g_dev) return "A source checkout uses its own folder.";
     return NULL;
 }
@@ -526,7 +596,7 @@ static unsigned long long entries_size(const char *dir) {
     return n;
 }
 
-// LAS Recomp's data (an unfinished copy too), or nothing yet
+// Ceus's data (an unfinished copy too), or nothing yet
 static bool usable_dir(const char *dir) {
     char p[1100];
     join(p, sizeof p, dir, MARK_PARTIAL);
@@ -541,10 +611,10 @@ void rt_data_target(const char *picked, RtDataTarget *t) {
         snprintf(t->refuse, sizeof t->refuse, "That folder can't be opened.");
         return;
     }
-    // the folder itself when it's empty, LAS Recomp's data, or the platform's folder; otherwise a "LAS Recomp"
+    // the folder itself when it's empty, Ceus's data, or the platform's folder; otherwise a "Ceus"
     // folder in it
     if (same_dir(r, g_home) || usable_dir(r)) snprintf(t->path, sizeof t->path, "%s", r);
-    else join(t->path, sizeof t->path, r, "LAS Recomp");
+    else join(t->path, sizeof t->path, r, "Ceus");
     join(p, sizeof p, t->path, MARK_PARTIAL);
     t->has_data = has_entries(t->path) && !exists(p);
     t->bytes = entries_size(g_root);
@@ -556,7 +626,7 @@ void rt_data_target(const char *picked, RtDataTarget *t) {
     else if (within(t->path, root)) snprintf(t->refuse, sizeof t->refuse, "That folder is inside the data folder.");
     else if (within(root, t->path)) snprintf(t->refuse, sizeof t->refuse, "That folder holds the data folder.");
     else if (in_app(r)) snprintf(t->refuse, sizeof t->refuse, "That folder is inside the app.");
-    else if (!writable(r)) snprintf(t->refuse, sizeof t->refuse, "LAS Recomp can't write to that folder.");
+    else if (!writable(r)) snprintf(t->refuse, sizeof t->refuse, "Ceus can't write to that folder.");
     else if (!same_dir(t->path, g_home) && !usable_dir(t->path))
         snprintf(t->refuse, sizeof t->refuse, "Choose an empty folder.");
 }
@@ -596,8 +666,8 @@ static int lstat_(const char *p, struct stat *st) {
 #define MOVE_BUF (1u << 20)
 static bool copy_file(Move *m, const char *s, const char *d, const struct stat *st) {
     remove(d);
-    static const char *no_links;  // (tests: LARECOMP_MOVE_NO_LINKS=1 copies as if to another drive)
-    if (!no_links) no_links = getenv("LARECOMP_MOVE_NO_LINKS") ? "1" : "";
+    static const char *no_links;  // (tests: CEUS_MOVE_NO_LINKS=1 copies as if to another drive)
+    if (!no_links) no_links = getenv("CEUS_MOVE_NO_LINKS") ? "1" : "";
 #ifdef _WIN32
     if (!*no_links && CreateHardLinkA(d, s, NULL)) { moved(m, st->st_size); return true; }  // (same volume: a second
 #else                                                                                       //  name, no copy)
@@ -718,7 +788,7 @@ static bool prepare_target(const char *to, char *err, size_t n) {
     char p[1100];
     mkdirs(to);
     if (!is_dir(to) || !writable(to)) {
-        snprintf(err, n, "LAS Recomp can't write to %s.", to);
+        snprintf(err, n, "Ceus can't write to %s.", to);
         return false;
     }
     join(p, sizeof p, to, MARK_PARTIAL);
@@ -749,7 +819,7 @@ bool rt_data_move(const char *to, void (*progress)(int step, double frac), char 
         return false;
     }
     if (has_entries(abs_to)) {
-        snprintf(err, n, "That folder already has LAS Recomp data.");
+        snprintf(err, n, "That folder already has Ceus data.");
         return false;
     }
     Move m = {progress, 0, entries_size(from), 0, err, n, malloc(MOVE_BUF), malloc(MOVE_BUF)};

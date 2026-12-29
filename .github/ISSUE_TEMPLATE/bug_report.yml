@@ -1,0 +1,65 @@
+name: Bug report
+description: Report a problem with Ceus.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [FAQ](https://github.com/Dittobyte/Ceus/blob/main/docs/guide.md#faq) and the [latest release](https://github.com/Dittobyte/Ceus/releases/latest) first.
+        Remove personal information before posting. Never upload console keys or game files.
+  - type: input
+    id: version
+    attributes:
+      label: Ceus version
+      description: Shown in the Dittobyte Launcher.
+      placeholder: v0.29.1
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options:
+        - Windows 10 / 11
+        - Linux (AppImage)
+        - Steam Deck / SteamOS
+        - Linux (other)
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card and driver
+      placeholder: e.g. NVIDIA RTX 3060, driver 581.57
+    validations:
+      required: true
+  - type: input
+    id: cpu
+    attributes:
+      label: CPU and RAM
+      placeholder: e.g. Ryzen 5 5600, 16 GB
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what were you doing?
+      description: Area, battle, menu, cutscene... Does it happen every time?
+    validations:
+      required: true
+  - type: textarea
+    id: mods
+    attributes:
+      label: Mods and cheats
+      description: Which mods are on and which cheats (F1 > Cheats)? Write "none" if none.
+      placeholder: none
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Attach `ceus.ini` and the most recent log from the `logs` folder. A screenshot can help.
+    validations:
+      required: true

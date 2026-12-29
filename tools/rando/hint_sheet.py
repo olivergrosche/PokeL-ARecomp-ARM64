@@ -159,7 +159,7 @@ def steps(logic_defs, placements, settings, check, sph, out_dir):
             memo[key] = _reach(pl)
         return memo[key]
     full = without(())
-    if os.environ.get('LARECOMP_HINT_VERIFY'):  # (test: the fast fixpoint against the playthrough itself)
+    if os.environ.get('CEUS_HINT_VERIFY'):  # (test: the fast fixpoint against the playthrough itself)
         import playthrough
         junk = set(settings.get('excluded-locations', ())) | set(settings.get('absent-locations', ()))
         acc = {k: 1 for k, v in settings.items() if v is True}

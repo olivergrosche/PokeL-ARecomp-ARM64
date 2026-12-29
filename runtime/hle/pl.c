@@ -1,6 +1,6 @@
 // nn::pl shared system fonts. The Switch's system fonts are not part of the game, so every SharedFontType the game
 // asks for is filled from, in order of preference:
-//  1. LARECOMP_FONT=<file> (.ttf / .otf / .ttc face 0 / .bfttf)
+//  1. CEUS_FONT=<file> (.ttf / .otf / .ttc face 0 / .bfttf)
 //  2. a dump from the user's own console in fonts/, under the console's own names (plain .ttf versions work too):
 //     nintendo_udsg-r_std_003 (Standard, Morisawa UD Shin Go), nintendo_udsg-r_org_zh-cn_003 (Chinese Simplified),
 //     nintendo_udsg-r_ext_zh-cn_003 (its Ext), nintendo_udjxh-db_zh-tw_003 (Chinese Traditional),
@@ -218,14 +218,15 @@ static int load_one_checked(const char *path, Font *ft, bool check) {
 }
 
 static int g_fonts_loaded;
-RT_ON_RESET(pl_reset) { g_fonts_loaded = 0; memset(fonts, 0, sizeof fonts); }  // (they were in the HLE heap)
+static _Atomic unsigned reported_fonts;
+RT_ON_RESET(pl_reset) { g_fonts_loaded = 0; reported_fonts = 0; memset(fonts, 0, sizeof fonts); }  // (they were in the HLE heap)
 
 const char *pl_prompt_set(void);  // (below: the button prompt set)
 
 static void load_fonts(void) {
     if (g_fonts_loaded) return;
     g_fonts_loaded = 1;
-    const char *env = getenv("LARECOMP_FONT");
+    const char *env = getenv("CEUS_FONT");
     // per type: the console's own file(s), then a substitute of that same language
     static const char *const std[] = {"fonts/nintendo_udsg-r_std_003.bfttf", "fonts/nintendo_udsg-r_std_003.ttf",
                                      "fonts/nintendo_udsgr_std_003.ttf", "fonts/nintendo_udsgr_std_003.bfttf",
@@ -258,13 +259,14 @@ static void load_fonts(void) {
                                      "/usr/share/fonts/nanum/NanumGothic.ttf", NULL};
     static const char *const ext[] = {"fonts/nintendo_ext_003.bfttf", "fonts/nintendo_ext_003.ttf", NULL};
     static const char *const *const chains[N_FONT_TYPES] = {std, zh_cn, zh_cn_ext, zh_tw, ko, ext};
-    extern const char *settings_language(void);
-    bool cyrillic = !strcmp(settings_language(), "ru");
+    const char *lang = settings_language();
+    bool cyrillic = !strcmp(lang, "ru");
     char bundled[1100];
     // Xbox / PlayStation / keyboard prompts (setting prompts, or auto by the controller): the button glyphs relabelled
-    // (tools/za/xbox_font.py, keyboard_font.py) - Nintendo Ext from that set's file when there is one
+    // (tools/ceus/xbox_font.py, keyboard_font.py) - Nintendo Ext from that set's file when there is one
     const char *set = pl_prompt_set();
-    LOG("[pl] button prompts: %s\n", set ? set : "Nintendo");
+    LOG("[pl] system language %s (%s), button prompts: %s\n", lang,
+        g_settings.language == LANG_AUTO ? "auto" : "configured", set ? set : "Nintendo");
     if (set) {
         char path[64];
         snprintf(path, sizeof path, "fonts/nintendo_ext_003_%s.ttf", set);
@@ -289,15 +291,15 @@ static void load_fonts(void) {
         load_one_checked(bundled, &fonts[F_STD], true);
     if (!fonts[F_STD].addr)  // (only a broken install: the app ships DejaVu Sans)
         FATAL("no font for the game's text: import the Switch fonts in Settings (Game font), or reinstall %s\n",
-              g_game_is_la ? "LAS Recomp" : "ZA Recomp");
+              "Ceus");
 }
 
 // The prompts' style, chosen once at boot: "keyboard", "xbox", "playstation", "nintendo" (a controller SDL names no
 // family for) or NULL (the game's own: no controller, prompts = nintendo). Each set names, for every input, the key
 // or button it is bound to now - in that pad's own words (A B X Y LB RB LT RT Menu View; cross circle square triangle
-// L1 R1 L2 R2 Options Share), made by tools/za/prompt_textures.py for the current bindings. Names both the button glyph
-// font (fonts/nintendo_ext_003_<set>.ttf: tools/za/keyboard_font.py, xbox_font.py) and the game's own UI icons
-// relabelled (textures/prompts/<set>: tools/za/prompt_textures.py, runtime/nvn/vulkan/textures.c).
+// L1 R1 L2 R2 Options Share), made by tools/ceus/prompt_textures.py for the current bindings. Names both the button glyph
+// font (fonts/nintendo_ext_003_<set>.ttf: tools/ceus/keyboard_font.py, xbox_font.py) and the game's own UI icons
+// relabelled (textures/prompts/<set>: tools/ceus/prompt_textures.py, runtime/nvn/vulkan/textures.c).
 const char *pl_prompt_set(void) {
     // (bind_label_family, not input_pad_family: runtime/services/fs.c asks this before runtime/hle/input.c has opened
     // the controller - it asked SDL, which knows the pad's type already; "auto" used to come out as Nintendo's)
@@ -318,8 +320,21 @@ const char *pl_prompt_set(void) {
 static const Font *font_for(uint64_t type) {
     load_fonts();
     // a type this OS gave us no font for (a Linux without a CJK font, say): Standard, as a missing dump does too
-    if (type >= N_FONT_TYPES || !fonts[type].addr) return &fonts[F_STD];
-    return &fonts[type];
+    bool fallback = type >= N_FONT_TYPES || !fonts[type].addr;
+    const Font *ft = fallback ? &fonts[F_STD] : &fonts[type];
+    // Check what the game actually requested once per type, including missing language fonts.
+    unsigned i = type < N_FONT_TYPES ? (unsigned)type : N_FONT_TYPES;
+    unsigned bit = 1u << i;
+    if (!(reported_fonts & bit)) {
+        reported_fonts |= bit;
+        static const char *const names[] = {"Standard", "zh-CN", "zh-CN Ext", "zh-TW", "Korean", "NintendoExt", "unknown"};
+        static const uint32_t probes[] = {'A', 0x4e2d, 0x4e2d, 0x4e2d, 0xac00, 0xe000, 'A'};
+        uint32_t cp = probes[i];
+        LOG("[pl] requested %s (%llu)%s, %llu bytes, cmap U+%04X %s\n", names[i], (unsigned long long)type,
+            fallback ? " -> Standard fallback" : "", (unsigned long long)ft->size, cp,
+            font_has((const uint8_t *)(uintptr_t)ft->addr, ft->size, cp) ? "present" : "missing");
+    }
+    return ft;
 }
 
 HLE_FUNC("_ZN2nn2pl22GetSharedFontLoadStateENS0_14SharedFontTypeE", pl_get_load_state) { c->x[0] = 1; }

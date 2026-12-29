@@ -173,10 +173,10 @@ void input_led_poll(void) {
     led_lit = true, led_last = c, led_last_ms = now;
 }
 
-// Host keys / buttons held by a test script (LARECOMP_HOST_INPUT, input_frame): they go through the bindings
+// Host keys / buttons held by a test script (CEUS_HOST_INPUT, input_frame): they go through the bindings
 static uint8_t test_keys[SDL_SCANCODE_COUNT];
 static _Atomic uint32_t test_pad;
-static _Atomic int32_t test_lx, test_ly;  // (a resting stick's drift: "lstick" in LARECOMP_HOST_INPUT)
+static _Atomic int32_t test_lx, test_ly;  // (a resting stick's drift: "lstick" in CEUS_HOST_INPUT)
 static _Atomic int32_t test_rx, test_ry;  // ("rstick": a stick pushed sideways that also reads a little up)
 static bool host_test;  // (then a real controller is left out: the player's own pad must not spoil the test)
 
@@ -271,7 +271,7 @@ void input_reset(void) {
 volatile int g_debug_frame_request;  // F9: dump the next frame's passes (build/pass_*.png) + draw log
 volatile int g_shot_request;         // F12: the game image -> screenshots/shot_<frame>.png
 
-// Events a test pushes (LARECOMP_HOST_INPUT type: / sdlkey: / sdlpad: / mouse:) carry this device id: they go the whole way, menu first.
+// Events a test pushes (CEUS_HOST_INPUT type: / sdlkey: / sdlpad: / mouse:) carry this device id: they go the whole way, menu first.
 #define TEST_DEVICE 0x7E57u
 static bool test_event(const SDL_Event *e) {
     switch (e->type) {
@@ -285,21 +285,21 @@ static bool test_event(const SDL_Event *e) {
 }
 
 // Scripted test runs ignore the user's own input (a key or stick touched while a test drives Link spoils it):
-// LARECOMP_NO_USER_INPUT=1, on by default whenever LARECOMP_INPUT / LARECOMP_DOORJUMP_TEST / LARECOMP_PLACE is set
-// (or LARECOMP_HOST_INPUT / LARECOMP_BIND_TEST; LARECOMP_NO_USER_INPUT=0 lets it through again).
+// CEUS_NO_USER_INPUT=1, on by default whenever CEUS_INPUT / CEUS_DOORJUMP_TEST / CEUS_PLACE is set
+// (or CEUS_HOST_INPUT / CEUS_BIND_TEST; CEUS_NO_USER_INPUT=0 lets it through again).
 static bool input_user_blocked_any(void) {
     static int on = -1;
     if (on < 0) {
-        const char *v = getenv("LARECOMP_NO_USER_INPUT");
-        on = v ? atoi(v) != 0 : (getenv("LARECOMP_INPUT") || getenv("LARECOMP_DOORJUMP_TEST") || getenv("LARECOMP_PLACE") ||
-                                 getenv("LARECOMP_HOST_INPUT") || getenv("LARECOMP_BIND_TEST"));
+        const char *v = getenv("CEUS_NO_USER_INPUT");
+        on = v ? atoi(v) != 0 : (getenv("CEUS_INPUT") || getenv("CEUS_DOORJUMP_TEST") || getenv("CEUS_PLACE") ||
+                                 getenv("CEUS_HOST_INPUT") || getenv("CEUS_BIND_TEST"));
         if (on) LOG("[input] scripted run: keyboard, mouse and controllers ignored\n");
     }
     return on;
 }
 bool input_user_blocked(const SDL_Event *e) {
     if (!input_user_blocked_any()) return false;
-    if (test_event(e)) return false;  // (LARECOMP_HOST_INPUT type: / sdlkey: / sdlpad: - the test's own presses)
+    if (test_event(e)) return false;  // (CEUS_HOST_INPUT type: / sdlkey: / sdlpad: - the test's own presses)
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: case SDL_EVENT_TEXT_INPUT: case SDL_EVENT_TEXT_EDITING:
     case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -371,7 +371,7 @@ void input_load_user_mappings(void) {
 
 // Controller family for the button prompts (runtime/nvn/texpatch.c) and our menus' layout: 0 Nintendo / none, 1 Xbox
 // (and every other pad SDL labels like one: generic / third-party pads with A on the bottom), 2 PlayStation.
-// LARECOMP_PAD_TYPE=xbox|playstation|nintendo pretends one is attached (tests).
+// CEUS_PAD_TYPE=xbox|playstation|nintendo pretends one is attached (tests).
 // By SDL's own face-button labels for the type: the bottom button reads B on Nintendo pads, A on Xbox-style ones,
 // Cross on PlayStation ones.
 int input_family_of_type(int type) {
@@ -393,7 +393,7 @@ static void note_family(void) {
 int input_pad_family(void) {
     static int env = -2;
     if (env == -2) {
-        const char *e = getenv("LARECOMP_PAD_TYPE");
+        const char *e = getenv("CEUS_PAD_TYPE");
         env = !e ? -1 : !strcmp(e, "xbox") ? 1 : !strcmp(e, "playstation") || !strcmp(e, "ps") ? 2 : 0;
     }
     return env >= 0 ? env : pad_family;
@@ -412,8 +412,8 @@ static void mouse_stick(int32_t *rx, int32_t *ry) {
     static double vx, vy;
     static double full = -1, floor_ = -1;
     if (full < 0) {
-        full = getenv("LARECOMP_MOUSE_FULL") ? atof(getenv("LARECOMP_MOUSE_FULL")) : 1200;   // px/s for full tilt at speed 1
-        floor_ = getenv("LARECOMP_MOUSE_FLOOR") ? atof(getenv("LARECOMP_MOUSE_FLOOR")) : 0.2;  // (the stick's dead zone)
+        full = getenv("CEUS_MOUSE_FULL") ? atof(getenv("CEUS_MOUSE_FULL")) : 1200;   // px/s for full tilt at speed 1
+        floor_ = getenv("CEUS_MOUSE_FLOOR") ? atof(getenv("CEUS_MOUSE_FLOOR")) : 0.2;  // (the stick's dead zone)
     }
     uint64_t now = SDL_GetTicksNS();
     double dt = last ? (double)(now - last) / 1e9 : 0;
@@ -468,7 +468,7 @@ int input_menu_family(SDL_JoystickID which) {
     case PROMPTS_PLAYSTATION: return 2;
     default: break;
     }
-    if (getenv("LARECOMP_PAD_TYPE")) return input_pad_family();
+    if (getenv("CEUS_PAD_TYPE")) return input_pad_family();
     if (which && SDL_IsGamepad(which)) return input_family_of_type(SDL_GetGamepadTypeForID(which));
     return bind_label_family();
 }
@@ -555,7 +555,7 @@ void input_handle_event(const SDL_Event *e) {
     }
 }
 
-// Scripted input for testing: LARECOMP_INPUT="frame:BUTTON:frames,..." (BUTTON = A,B,X,Y,L,R,ZL,ZR,PLUS,
+// Scripted input for testing: CEUS_INPUT="frame:BUTTON:frames,..." (BUTTON = A,B,X,Y,L,R,ZL,ZR,PLUS,
 // MINUS,LEFT,UP,RIGHT,DOWN, or STICK_UP/DOWN/LEFT/RIGHT, RSTICK_UP/DOWN/LEFT/RIGHT, STICK_<degrees>: full tilt at
 // that angle, 0 = right, 90 = up).
 // "frame:ls:<x>/<y>:frames" / "frame:rs:<x>/<y>:frames" hold a stick there (-32767..32767, y up).
@@ -564,8 +564,8 @@ static _Atomic int32_t script_lx, script_ly, script_rx, script_ry;
 static const char *const input_names[] = {"A", "B", "X", "Y", "LSTICK", "RSTICK", "L", "R", "ZL", "ZR", "PLUS",
                                           "MINUS", "LEFT", "UP", "RIGHT", "DOWN"};
 
-// LARECOMP_RECORD_INPUT=<file>: what the player holds, frame by frame, written as LARECOMP_INPUT replays it - a battle
-// played once from a save, then played again by a test (tools/za/perf-win.sh IN=@<file>) as often as needed.
+// CEUS_RECORD_INPUT=<file>: what the player holds, frame by frame, written as CEUS_INPUT replays it - a battle
+// played once from a save, then played again by a test (tools/ceus/perf-win.sh IN=@<file>) as often as needed.
 // Sticks in steps of 256 with a dead zone (a resting controller's drift would make an entry every frame).
 static FILE *rec_f;
 static uint64_t rec_start, rec_held;
@@ -584,7 +584,7 @@ static void rec_at_exit(void) {  // (what is still held as the game closes)
 }
 static void record_input(uint64_t frame, uint64_t b, const int32_t st_[4]) {
     static int on = -1;
-    if (on < 0 && (on = getenv("LARECOMP_RECORD_INPUT") && (rec_f = fopen(getenv("LARECOMP_RECORD_INPUT"), "w"))))
+    if (on < 0 && (on = getenv("CEUS_RECORD_INPUT") && (rec_f = fopen(getenv("CEUS_RECORD_INPUT"), "w"))))
         atexit(rec_at_exit);
     if (!on) return;
     int32_t q[4];
@@ -597,8 +597,8 @@ static void record_input(uint64_t frame, uint64_t b, const int32_t st_[4]) {
 }
 
 // Tests of the bindings, through them like a real player:
-// LARECOMP_HOST_INPUT="frame:key:<SDL key name>:frames,frame:pad:<button>:frames,..." holds a host key / controller
-//   button (names as in larecomp.ini's bind_* lines: "Z", "Keypad 0", "south", "ltrigger"...);
+// CEUS_HOST_INPUT="frame:key:<SDL key name>:frames,frame:pad:<button>:frames,..." holds a host key / controller
+//   button (names as in ceus.ini's bind_* lines: "Z", "Keypad 0", "south", "ltrigger"...);
 //   "frame:lstick:<x>/<y>:frames" holds the controller's left stick there (raw SDL units, y up: a drifting stick),
 //   "frame:rstick:<x>/<y>:frames" the right one.
 // "frame:type:<text>" types <text> as real key events (down, text, up per character), through the overlay menu / name
@@ -608,7 +608,7 @@ static void record_input(uint64_t frame, uint64_t b, const int32_t st_[4]) {
 // "frame:mouse:<dx>/<dy>" moves the mouse by that many points, "frame:mouse:click" clicks it (real events).
 // "frame:shot:<name>" saves the window (game + menus) to build/<name>.png.
 // "frame:resize:<W>x<H>" resizes the window to W x H points (menu_apply_window_requests: the main thread).
-// LARECOMP_BIND_TEST="frame:pad|key:<input>:<host>,..." starts a rebind capture of <input> (bind_* name: a, zl,
+// CEUS_BIND_TEST="frame:pad|key:<input>:<host>,..." starts a rebind capture of <input> (bind_* name: a, zl,
 //   ls_up...) at that frame (the Controls tab shows it waiting) and presses <host> 90 frames later ("esc" cancels,
 //   "wait" lets it time out); "frame:reset:pad|key" resets to the defaults.
 static void push_key(SDL_Scancode sc, SDL_Keymod mod, bool down) {
@@ -695,7 +695,7 @@ static void test_push(uint64_t frame, unsigned long start, unsigned long len, co
 static void host_test_frame(uint64_t frame) {
     static const char *hspec, *bspec;
     static int init;
-    if (!init) { init = 1; hspec = getenv("LARECOMP_HOST_INPUT"); bspec = getenv("LARECOMP_BIND_TEST"); host_test = hspec; }
+    if (!init) { init = 1; hspec = getenv("CEUS_HOST_INPUT"); bspec = getenv("CEUS_BIND_TEST"); host_test = hspec; }
     static char *buf;  // (a copy to cut up; as long as the longest spec: a long scripted run is thousands of steps)
     static size_t cap;
     size_t need = 2048;
@@ -772,7 +772,7 @@ volatile int g_inject_plus;  // frames to hold Plus for the game (movie.c: A/B s
 RT_ON_RESET(input_reboot_reset) { g_pad_obj = 0; g_inject_plus = 0; }  // (reboot: the controller object was guest memory)
 void input_frame(uint64_t frame) {
     atomic_store(&rumble_frame_ms, SDL_GetTicks());
-    if (g_pad_obj && getenv("LARECOMP_DUMP_PAD") && frame % 600 == 0) {
+    if (g_pad_obj && getenv("CEUS_DUMP_PAD") && frame % 600 == 0) {
         const uint8_t *m = (const uint8_t *)(uintptr_t)(g_pad_obj - 0x98);
         LOG("[pad] mgr %llx 4e0=%u 4e4=%u 4e8=%u 548=%#x 54c..=%02x %02x %02x 56c=%02x\n", g_pad_obj - 0x98,
             *(uint32_t *)(m + 0x4e0), *(uint32_t *)(m + 0x4e4), *(uint32_t *)(m + 0x4e8), *(uint32_t *)(m + 0x548),
@@ -788,9 +788,9 @@ void input_frame(uint64_t frame) {
     extern void watch_arm(void);
     watch_arm();
     host_test_frame(frame);
-    const char *spec = getenv("LARECOMP_INPUT");
+    const char *spec = getenv("CEUS_INPUT");
     if (!spec) return;
-    // (parsed once: a recording (LARECOMP_RECORD_INPUT) is thousands of entries; a later entry's axis wins)
+    // (parsed once: a recording (CEUS_RECORD_INPUT) is thousands of entries; a later entry's axis wins)
     typedef struct { uint64_t start, len, b; int32_t v[4]; uint8_t set; } Ev;  // (v: lx ly rx ry, set: which of them)
     static Ev *ev;
     static int nev = -1;
@@ -843,11 +843,11 @@ void input_frame(uint64_t frame) {
         for (int a = 0; a < 4; a++) if (e->set >> a & 1) v[a] = e->v[a];
     }
     int32_t lx = v[0], ly = v[1], rx = v[2], ry = v[3];
-    {  // test hooks steering the stick (runtime/hle/doorjump.c LARECOMP_DOORJUMP_TEST)
+    {  // test hooks steering the stick (runtime/hle/doorjump.c CEUS_DOORJUMP_TEST)
         extern int32_t g_test_lx, g_test_ly;
         extern uint64_t g_test_stick_until;
         if (frame < g_test_stick_until) { lx = g_test_lx; ly = g_test_ly; }
-        extern uint64_t g_test_buttons, g_test_buttons_until;  // (LARECOMP_PLACE action script)
+        extern uint64_t g_test_buttons, g_test_buttons_until;  // (CEUS_PLACE action script)
         if (frame < g_test_buttons_until) b |= g_test_buttons;
     }
     script_buttons = b;
@@ -896,9 +896,9 @@ static void fill_state(Cpu *c) {
     }
     extern uint64_t g_watch_lo, g_watch_hi;
     if (id == 0 && !g_pad_obj) g_pad_obj = c->x[1] - 8;
-    if (id == 0 && !g_watch_lo && getenv("LARECOMP_WATCH_PAD")) {
+    if (id == 0 && !g_watch_lo && getenv("CEUS_WATCH_PAD")) {
         unsigned lo = 0x98 + 0x10, hi = 0x98 + 0x48;  // offsets from the controller manager
-        sscanf(getenv("LARECOMP_WATCH_PAD"), "%x,%x", &lo, &hi);
+        sscanf(getenv("CEUS_WATCH_PAD"), "%x,%x", &lo, &hi);
         g_watch_lo = c->x[1] - 8 - 0x98 + lo;
         g_watch_hi = c->x[1] - 8 - 0x98 + hi;
         LOG("[input] watching controller object %llx\n", c->x[1] - 8);
@@ -912,7 +912,7 @@ static void fill_state(Cpu *c) {
         uint64_t t = atomic_exchange(&tap_buttons, 0), f = renderer_present_count();
         if (t) {
             tap |= t, tap_frame = f;
-            if (getenv("LARECOMP_INPUT")) LOG("[input] short press %#llx\n", (unsigned long long)t);
+            if (getenv("CEUS_INPUT")) LOG("[input] short press %#llx\n", (unsigned long long)t);
         } else if (f > tap_frame) tap = 0;
     }
     uint64_t b = menu ? script_buttons : held | tap | script_buttons;
@@ -978,10 +978,10 @@ static void fill_state(Cpu *c) {
     }
     *(uint64_t *)(s + 8) = b;
     static uint64_t last_b;
-    if (b != last_b && getenv("LARECOMP_INPUT")) LOG("[input] id %#x buttons %#llx (sampling %lld, lr %llx)\n", id, (unsigned long long)b, (long long)sampling, c->x[30]);
+    if (b != last_b && getenv("CEUS_INPUT")) LOG("[input] id %#x buttons %#llx (sampling %lld, lr %llx)\n", id, (unsigned long long)b, (long long)sampling, c->x[30]);
     last_b = b;
     static int32_t last_rx, last_ry;
-    if ((rx != last_rx || ry != last_ry) && getenv("LARECOMP_INPUT")) LOG("[input] id %#x right stick %d %d\n", id, rx, ry);
+    if ((rx != last_rx || ry != last_ry) && getenv("CEUS_INPUT")) LOG("[input] id %#x right stick %d %d\n", id, rx, ry);
     last_rx = rx, last_ry = ry;
     *(int32_t *)(s + 16) = lx;
     *(int32_t *)(s + 20) = ly;

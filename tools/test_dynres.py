@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as directory:
     failed = 0
     for i in range(n):
         env = dict(os.environ)
-        env.pop('LARECOMP_LOG_DYNRES', None)
+        env.pop('CEUS_LOG_DYNRES', None)
         r = subprocess.run([str(exe), str(i)], capture_output=True, text=True, env=env)
         print(r.stdout, end='')
         if verbose:

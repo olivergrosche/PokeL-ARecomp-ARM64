@@ -144,8 +144,8 @@ def cell_pos(name):
 
 
 # A level's map texture archive: archives over 255 textures crashed - a LAS BNTX writer bug (relocation stride,
-# fixed 2026-10-08); the budget is now about memory (a 78 MB merge ran out). LARECOMP_TEXTURE_BUDGET overrides.
-TEXTURE_BUDGET = int(os.environ.get('LARECOMP_TEXTURE_BUDGET', 330))  # 308 textures = 63 MB loaded fine
+# fixed 2026-10-08); the budget is now about memory (a 78 MB merge ran out). CEUS_TEXTURE_BUDGET overrides.
+TEXTURE_BUDGET = int(os.environ.get('CEUS_TEXTURE_BUDGET', 330))  # 308 textures = 63 MB loaded fine
 _tex_cache = {}
 
 
@@ -1063,7 +1063,7 @@ def plan_all_chaos(cat, seed, romfs, levels=None, rounds=None, madness=False, se
     Returns ({level: layout}, [door_jumps rows])."""
     levels = levels or list(ENTRANCES)
     if rounds is None:
-        rounds = int(os.environ.get('LARECOMP_GEN_ROUNDS', 8))
+        rounds = int(os.environ.get('CEUS_GEN_ROUNDS', 8))
     fixed = set()
     for lv in levels:
         fixed |= set(anchors_of(cat, lv)) | {ENTRANCES[lv]}
@@ -1437,7 +1437,7 @@ def ascii_map(layout):
 if __name__ == '__main__' and len(sys.argv) > 3 and sys.argv[3] == '--chaos':
     # python3 dungeon_gen.py <romfs> <out romfs> --chaos [seed]: every dungeon, Chaos mode
     romfs, out = sys.argv[1:3]
-    seed = sys.argv[4] if len(sys.argv) > 4 else 'LARecomp'
+    seed = sys.argv[4] if len(sys.argv) > 4 else 'Ceus'
     cat = json.load(open(os.path.join(HERE, 'room_catalog.json')))
     layouts, jumps = plan_all_chaos(cat, seed, romfs)
     for lv, L in layouts.items():
@@ -1447,7 +1447,7 @@ if __name__ == '__main__' and len(sys.argv) > 3 and sys.argv[3] == '--chaos':
 
 if __name__ == '__main__':
     romfs, out, level, entrance = sys.argv[1:5]
-    seed = sys.argv[5] if len(sys.argv) > 5 else 'LARecomp'
+    seed = sys.argv[5] if len(sys.argv) > 5 else 'Ceus'
     size = int(sys.argv[6]) if len(sys.argv) > 6 else None  # default: anchors + 10
     cat = json.load(open(os.path.join(HERE, 'room_catalog.json')))
     layout = plan(cat, level, entrance, seed, size, romfs=romfs)

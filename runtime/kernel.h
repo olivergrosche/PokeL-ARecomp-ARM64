@@ -37,7 +37,7 @@ struct KThread {
     uint32_t wait_tag, wait_result;
     KThread *wnext;
     KThread *snext;        // in WaitSynchronization (g_syncwaiters)
-    const uint32_t *sync_hs;  // and on these handles (LARECOMP_WAIT_DUMP)
+    const uint32_t *sync_hs;  // and on these handles (CEUS_WAIT_DUMP)
     int sync_n;
     pthread_cond_t cond;   // each thread sleeps on its own condition; wakers signal it directly
     // in-place reboot (kernel_stop_threads): thread_main's setjmp point, where the thread unwinds to and ends
@@ -75,7 +75,7 @@ KThread *kernel_current_thread(void);
 // (diagnostics) the "[hang]" dump (kernel.c): every guest thread and what it waits on, the kernel trace
 void kernel_dump_threads(const char *prefix);
 // The renderer's part of the hang dump (runtime/nvn/rqueue.c), called from the hang watch thread every second:
-// check fills why and returns true when it sees a hang (limit_ns: LARECOMP_HANG_DUMP); state logs its side.
+// check fills why and returns true when it sees a hang (limit_ns: CEUS_HANG_DUMP); state logs its side.
 void kernel_hang_hooks(bool (*check)(uint64_t limit_ns, char *why, size_t n), void (*state)(const char *prefix));
 uint64_t kernel_heap_size(void);  // bytes from HEAP_BASE set by SetHeapSize
 uint64_t kernel_phys_largest(uint64_t *addr);  // largest svcMapPhysicalMemory region: size (0 if none), *addr

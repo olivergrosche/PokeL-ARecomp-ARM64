@@ -22,49 +22,49 @@ def sha(path):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--helper',type=Path,default=ROOT/'build/helper/zaprompts')
-    ap.add_argument('--exe',type=Path,default=ROOT/'build/lasrecomp.exe')
+    ap.add_argument('--helper',type=Path,default=ROOT/'build/helper/ceusprompts')
+    ap.add_argument('--exe',type=Path,default=ROOT/'build/Ceus.exe')
     ap.add_argument('--installation',type=Path,required=True,help='read-only original game input/runtime DLLs')
     ap.add_argument('--archive',type=Path,default=ROOT/'build/xbox-release-components.zip')
     args=ap.parse_args()
     assert os.name=='nt','frozen Windows helper smoke test'
     rom=args.installation.resolve()/'extracted/romfs.bin'
     original_stat=rom.stat();header=sha(ROOT/'runtime/xbox_attack_resource.h')
-    helper=args.helper.resolve();assert (helper/'zaprompts.exe').is_file() and args.exe.is_file()
+    helper=args.helper.resolve();assert (helper/'ceusprompts.exe').is_file() and args.exe.is_file()
     args.archive.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(args.archive,'w',zipfile.ZIP_DEFLATED,compresslevel=1) as z:
-        z.write(args.exe,'ZA Recomp/lasrecomp.exe')
+        z.write(args.exe,'Ceus/Ceus.exe')
         for p in helper.rglob('*'):
-            if p.is_file():z.write(p,'ZA Recomp/zaprompts/'+p.relative_to(helper).as_posix())
+            if p.is_file():z.write(p,'Ceus/ceusprompts/'+p.relative_to(helper).as_posix())
         for rel in ['README.md','LICENSE','docs/XBOX-ATTACK-LAYOUT.md']:
-            z.write(ROOT/rel,'ZA Recomp/'+rel)
-        z.write(ROOT/'third_party/ooz/COPYING','ZA Recomp/zaprompts/COPYING-GPLv3.txt')
+            z.write(ROOT/rel,'Ceus/'+rel)
+        z.write(ROOT/'third_party/ooz/COPYING','Ceus/ceusprompts/COPYING-GPLv3.txt')
         # This test does not rebuild the separate importer/compiler helpers or
         # LGPL FFmpeg. Existing runtime DLLs are copied read-only for ZIP shape.
         for p in args.installation.glob('*.dll'):
-            assert p.name.lower()!='lasgame.dll','game library is never packaged'
-            z.write(p,'ZA Recomp/'+p.name)
+            assert p.name.lower()!='ceusgame.dll','game library is never packaged'
+            z.write(p,'Ceus/'+p.name)
     with tempfile.TemporaryDirectory(prefix='ZA Xbox release ') as td:
         temp=Path(td)
         with zipfile.ZipFile(args.archive) as z:
             assert z.testzip() is None
             for name in z.namelist():
                 parts=name.split('/')
-                assert parts[0]=='ZA Recomp' and parts[1] not in {
+                assert parts[0]=='Ceus' and parts[1] not in {
                     'extracted','mods','cache','save','assets','generated','rando'}
-                assert not name.lower().endswith(('.nsp','.xci','.bfttf','romfs.bin','lasgame.dll'))
+                assert not name.lower().endswith(('.nsp','.xci','.bfttf','romfs.bin','ceusgame.dll'))
             z.extractall(temp)
-        release=temp/'ZA Recomp';exe=release/'zaprompts/zaprompts.exe'
-        assert sha(release/'lasrecomp.exe')==sha(args.exe)
+        release=temp/'Ceus';exe=release/'ceusprompts/ceusprompts.exe'
+        assert sha(release/'Ceus.exe')==sha(args.exe)
         env=dict(os.environ,PATH=os.environ['SystemRoot']+'/System32')
         env.pop('PYTHONPATH',None);env.pop('PYTHONHOME',None)
         version=subprocess.check_output([str(exe),'--xbox-attack-layout-version'],cwd=release,env=env,text=True)
         assert version.strip()=='XboxAttackLayout schema 1'
-        (release/'larecomp.ini').write_text('battle_abxy_position = 0\nbind_pad_a = south\nbind_pad_b = east\n'
+        (release/'ceus.ini').write_text('battle_abxy_position = 0\nbind_pad_a = south\nbind_pad_b = east\n'
                                           'bind_pad_x = west\nbind_pad_y = north\n',encoding='utf-8')
         stamp='4-xbox1-release-test'
         # Exactly the normal launcher's flags, including its relative outputs.
-        normal=[str(exe),'--romfs',str(rom),'--settings','larecomp.ini','--mods','mods',
+        normal=[str(exe),'--romfs',str(rom),'--settings','ceus.ini','--mods','mods',
                 '--out','textures/prompts','--install',stamp,'--xbox-attack-layout']
         p=subprocess.run(normal,cwd=release,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         assert p.returncode==0,p.stdout.decode(errors='replace')

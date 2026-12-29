@@ -1,7 +1,7 @@
 // Windows guest memory: chunks outside a committed region are committed on first touch by the vectored exception
 // handler (runtime/platform/windows.c lazy_commit). When two threads fault on the same new chunk at once, the second
 // one finds it already committed by the first: that must retry the access, not crash. A page protected on purpose
-// (plat_protect, LARECOMP_WATCH) must still be left to the fault watch.
+// (plat_protect, CEUS_WATCH) must still be left to the fault watch.
 #undef NDEBUG
 #include <assert.h>
 #include "../runtime/platform/windows.c"

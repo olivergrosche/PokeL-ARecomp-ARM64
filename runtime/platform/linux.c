@@ -38,7 +38,7 @@ void rt_crash_explain(char *out, size_t n, const char *log_path);  // runtime/cr
 // protection on its first write (no fault handler thread, no signal) and remembers it was written. PAGEMAP_SCAN then
 // lists the written pages of a range and protects them again in one call, like GetWriteWatch(WRITE_WATCH_FLAG_RESET).
 // Pages are only protected once a query has covered them, so memory nobody asks about never faults. Linux 6.7+;
-// without it (older kernel, userfaultfd unavailable): no tracking, as before. LARECOMP_WRITE_TRACKING=0: off.
+// without it (older kernel, userfaultfd unavailable): no tracking, as before. CEUS_WRITE_TRACKING=0: off.
 #ifndef UFFD_USER_MODE_ONLY
 #define UFFD_USER_MODE_ONLY 1
 #endif
@@ -75,7 +75,7 @@ static bool wt_register(uint64_t lo, uint64_t hi) {
 }
 
 static void wt_init(uint64_t lo, uint64_t hi) {
-    const char *e = getenv("LARECOMP_WRITE_TRACKING");
+    const char *e = getenv("CEUS_WRITE_TRACKING");
     if (e && !atoi(e)) return;
     // user-mode faults only: allowed without privileges (vm.unprivileged_userfaultfd=0); the asynchronous protection
     // is lifted by the kernel either way, also for its own writes (read() into guest memory)
@@ -97,11 +97,11 @@ static void wt_init(uint64_t lo, uint64_t hi) {
 }
 
 // Tracking off after all (the Vulkan backend at boot, before any query protected a page: nothing is protected yet), with
-// the reason logged; LARECOMP_WRITE_TRACKING=1 keeps it on. Closing the userfaultfd unregisters the window.
+// the reason logged; CEUS_WRITE_TRACKING=1 keeps it on. Closing the userfaultfd unregisters the window.
 void plat_write_tracking_off(const char *why) {
     if (g_uffd < 0 && g_pagemap < 0) return;
-    const char *e = getenv("LARECOMP_WRITE_TRACKING");
-    if (e && atoi(e)) { fprintf(stderr, "[plat] page write tracking kept on (LARECOMP_WRITE_TRACKING=1): %s\n", why); return; }
+    const char *e = getenv("CEUS_WRITE_TRACKING");
+    if (e && atoi(e)) { fprintf(stderr, "[plat] page write tracking kept on (CEUS_WRITE_TRACKING=1): %s\n", why); return; }
     fprintf(stderr, "[plat] page write tracking off: %s\n", why);
     if (g_pagemap >= 0) close(g_pagemap);
     if (g_uffd >= 0) close(g_uffd);
@@ -198,18 +198,30 @@ void plat_thread_realtime(uint64_t period_ns) {
 int plat_thread_realtime_check(uint64_t period_ns) { (void)period_ns; return -1; }
 
 // ---- process
-// Started from a desktop (the AppImage) there is no terminal: stdout / stderr go to lasrecomp.log in the data folder
-// (runtime/paths.h; rt_paths_init runs later, so the same rule is applied here), with five backups (posix_log.h).
+// stdout / stderr go to Ceus.log in the data folder (runtime/paths.h; rt_paths_init runs later, so the same rule
+// is applied here), with five backups (posix_log.h) - also when started from a terminal: that kept the log on the
+// terminal only, and a player asked to run a test from one had no log file to send (issue #37). The terminal gets one
+// line saying where the log is. CEUS_LOG_TERMINAL=1: the log on the terminal instead, as before.
 static char g_log_path[1024];
 
 static void log_to_file_without_terminal(void) {
-    if (isatty(STDERR_FILENO)) return;
+    bool tty = isatty(STDERR_FILENO);
+    const char *keep = getenv("CEUS_LOG_TERMINAL");
+    if (tty && keep && atoi(keep)) return;
     char dir[900];
     if (!rt_data_root_early(dir, sizeof dir)) return;  // dev mode: wherever stderr goes already
     for (char *c = dir + 1; *c; c++)
         if (*c == '/') { *c = 0; mkdir(dir, 0755); *c = '/'; }
     mkdir(dir, 0755);
+    int term = tty ? dup(STDERR_FILENO) : -1;  // (to say where the log went, once stderr is the file)
     session_log_open(dir, g_log_path, sizeof g_log_path);
+    if (term >= 0) {
+        char msg[1200];
+        int n = g_log_path[0] ? snprintf(msg, sizeof msg, "Ceus: the log is written to %s\n"
+                                         "(CEUS_LOG_TERMINAL=1 shows it here instead)\n", g_log_path) : 0;
+        if (n > 0) (void)!write(term, msg, (size_t)n);
+        close(term);
+    }
 }
 
 #if defined(__x86_64__)
@@ -219,7 +231,7 @@ static void log_to_file_without_terminal(void) {
 static void require_cpu(void) {
     __builtin_cpu_init();
     if (__builtin_cpu_supports("sse4.2") && __builtin_cpu_supports("popcnt")) return;
-    fprintf(stderr, "FATAL: ZA Recomp needs a CPU with SSE4.2 (Intel Core i3/i5/i7 / 2008 or newer, AMD Bulldozer / "
+    fprintf(stderr, "FATAL: Ceus needs a CPU with SSE4.2 (Intel Core i3/i5/i7 / 2008 or newer, AMD Bulldozer / "
                     "2011 or newer).\n");
     exit(1);
 }
@@ -286,8 +298,8 @@ void plat_system_info(PlatSysInfo *si) {
     si->package = getenv("APPIMAGE") ? "AppImage" : NULL;  // (set by the AppImage runtime; its value is a path: not logged)
 }
 
-void plat_init(void) {
-    log_to_file_without_terminal();
+void plat_init(bool headless) {
+    if (!headless) log_to_file_without_terminal();
     raise_open_file_limit();
     require_cpu();
 }
@@ -344,7 +356,7 @@ void plat_exec(char *const argv[]) {
 // ---- diagnostics
 // Exported symbols only (the Makefile links with -rdynamic); frames in the generated code are left to the caller,
 // which maps them to guest functions (runtime/dispatch.c). Static runtime functions come out as the nearest guest
-// function, so backtrace lines also give the offset in the executable (addr2line -fe lasrecomp <offset>).
+// function, so backtrace lines also give the offset in the executable (addr2line -fe ceus <offset>).
 const char *plat_symbol(uint64_t pc, uint64_t *offset) {
     Dl_info di = {0};
     if (!dladdr((void *)(uintptr_t)pc, &di) || !di.dli_sname) return NULL;
@@ -359,11 +371,12 @@ void plat_fatal_notice(void) {
     rt_crash_explain(text, sizeof text, g_log_path);
     if (!g_log_path[0]) return;
     fflush(stderr);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ZA Recomp", text, NULL);
+    extern void rt_crash_dialog(const char *text, const char *log_path);  // runtime/crash_report.c (Report on GitHub)
+    rt_crash_dialog(text, g_log_path);
 }
 
 static void *notice_thread(void *text) {
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "LAS Recomp", text, NULL);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Ceus", text, NULL);
     free(text);
     return NULL;
 }
@@ -398,7 +411,7 @@ void plat_print_backtrace(void) {
         if (!s && ours) s = rt_host_fn_name(pc, &off);
         const char *mod = di.dli_fname ? (strrchr(di.dli_fname, '/') ? strrchr(di.dli_fname, '/') + 1 : di.dli_fname) : "?";
         uint64_t moff = pc - (uint64_t)(uintptr_t)di.dli_fbase;
-        if (s && ours) fprintf(stderr, "  #%-2d %016llx %s+%llx (lasrecomp+%llx)\n", i, (unsigned long long)pc, s,
+        if (s && ours) fprintf(stderr, "  #%-2d %016llx %s+%llx (ceus+%llx)\n", i, (unsigned long long)pc, s,
                                (unsigned long long)off, (unsigned long long)moff);
         else if (s) fprintf(stderr, "  #%-2d %016llx %s+%llx (%s)\n", i, (unsigned long long)pc, s, (unsigned long long)off, mod);
         else fprintf(stderr, "  #%-2d %016llx %s+%llx\n", i, (unsigned long long)pc, mod, (unsigned long long)moff);

@@ -69,7 +69,7 @@ static bool level_check(uint64_t now, uint64_t *changed_at, char *name, size_t n
 void slow_frame_present(uint64_t now, uint64_t gcpu) {
     static int64_t limit = -1;  // ns (0: off)
     if (limit < 0) {
-        const char *e = getenv("LARECOMP_SLOW_FRAME_MS");
+        const char *e = getenv("CEUS_SLOW_FRAME_MS");
         limit = (e ? atoll(e) : 50) * 1000000ll;
         if (limit < 0) limit = 0;
     }

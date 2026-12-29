@@ -7,7 +7,7 @@
 #     shoulder buttons - half the cases after holding Down on the tab it leaves (the cursor deep in a scrolled page),
 #     half from the tab bar - then Down once and Up once.
 #  3. The menu closes and opens again (Home), then Down once.
-# The game checks every fresh Down / Up press (LARECOMP_MENU_FOCUS_LOG, runtime/ui/menu.mm focus_check) against the
+# The game checks every fresh Down / Up press (CEUS_MENU_FOCUS_LOG, runtime/ui/menu.mm focus_check) against the
 # page's rows in drawing order: the first Down after a switch or the menu opening lands on the first enabled row, Down
 # on the next row (the last one stays), Up on the row before, Up from the top row on the selected tab.
 # Result: the checks and an OK / FAIL count; the log is build/run_shot_focus_sweep.log. A heavily loaded Mac (a few fps)
@@ -54,10 +54,10 @@ print(f + 30, ",".join(ev))
 EOF
 )
 tools/fresh_save.sh focus_sweep >/dev/null
-LARECOMP_HIDDEN=1 LARECOMP_NO_AUDIO=1 LARECOMP_NO_MOVIE_AUDIO=1 LARECOMP_SAVE_DIR=build/focus_sweep LARECOMP_WINDOW=960x540 \
-LARECOMP_MENU_FOCUS_LOG=1 SHOT_ID=focus_sweep \
-LARECOMP_INPUT="400:A:6,520:A:6,900:ZL:8,900:ZR:8,1300:A:6,1600:A:6,1900:A:6,2200:A:6" \
-LARECOMP_HOST_INPUT="$SPEC" tools/shot.sh "$END" $((120 + END / 30)) </dev/null
+CEUS_HIDDEN=1 CEUS_NO_AUDIO=1 CEUS_NO_MOVIE_AUDIO=1 CEUS_SAVE_DIR=build/focus_sweep CEUS_WINDOW=960x540 \
+CEUS_MENU_FOCUS_LOG=1 SHOT_ID=focus_sweep \
+CEUS_INPUT="400:A:6,520:A:6,900:ZL:8,900:ZR:8,1300:A:6,1600:A:6,1900:A:6,2200:A:6" \
+CEUS_HOST_INPUT="$SPEC" tools/shot.sh "$END" $((120 + END / 30)) </dev/null
 L=build/run_shot_focus_sweep.log
 grep "\[menu\] focus check" "$L"
 echo "$(grep -c '\[menu\] focus check.* OK$' "$L") OK / $(grep -c '\[menu\] focus check.* FAIL$' "$L") FAIL /" \

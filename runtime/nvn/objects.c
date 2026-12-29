@@ -7,6 +7,7 @@
 #include "nvn.h"
 #include "rqueue.h"
 #include "../settings.h"
+#include "pace.h"
 
 void renderer_sync(void);
 
@@ -44,13 +45,13 @@ NVN(nvnDeviceInitialize) {
         rq_hang_watch_start();  // (before anything of the renderer can hang: rqueue.c)
         backend_init();
         extern void shader_prep_boot(const char *romfs);
-        shader_prep_boot(g_romfs_dir);  // (LARECOMP_SHADER_PREP=1, tests: what the start screen's setup does)
+        shader_prep_boot(g_romfs_dir);  // Select Quick Play or Preload all after GPU initialization.
     }
     LOG("[nvn] device initialized\n");
     RET(1);
 }
-NVN(nvnDeviceFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceFinalize\n"); }
-NVN(nvnDeviceSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceSetDebugLabel\n"); }
+NVN(nvnDeviceFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceFinalize\n"); }
+NVN(nvnDeviceSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceSetDebugLabel\n"); }
 NVN(nvnDeviceGetInteger) { *(int32_t *)AP(2) = (int32_t)device_integer((uint32_t)A(1)); }
 NVN(nvnDeviceGetCurrentTimestampInNanoseconds) {
     RET(plat_now_ns());
@@ -58,13 +59,13 @@ NVN(nvnDeviceGetCurrentTimestampInNanoseconds) {
 NVN(nvnDeviceGetTimestampInNanoseconds) {  // counter.timestamp: Switch GPU ticks (614.4 MHz, as the counters are written)
     RET((uint64_t)((unsigned __int128)G(uint64_t, A(1), 8) * 625 / 384));
 }
-NVN(nvnDeviceSetIntermediateShaderCache) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceSetIntermediateShaderCache\n"); }
+NVN(nvnDeviceSetIntermediateShaderCache) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceSetIntermediateShaderCache\n"); }
 NVN(nvnDeviceGetTextureHandle) { RET((A(1) & 0xFFFFF) | ((A(2) & 0xFFF) << 20)); }
 NVN(nvnDeviceGetTexelFetchHandle) { RET(A(1) & 0xFFFFF); }
 NVN(nvnDeviceGetImageHandle) { RET(A(1) & 0xFFFFF); }
 NVN(nvnDeviceGetSeparateTextureHandle) { RET(A(1) & 0xFFFFF); }
 NVN(nvnDeviceGetSeparateSamplerHandle) { RET((A(1) & 0xFFF) << 20); }
-NVN(nvnDeviceInstallDebugCallback) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceInstallDebugCallback\n"); }
+NVN(nvnDeviceInstallDebugCallback) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceInstallDebugCallback\n"); }
 NVN(nvnDeviceGenerateDebugDomainId) { RET(1); }
 static uint32_t window_origin, depth_mode;
 RT_ON_RESET(nvn_device_reset) { window_origin = depth_mode = 0; }  // (the next boot sets its own)
@@ -78,10 +79,10 @@ NVN(nvnDeviceRegisterFastClearColor) { RET(1); }
 NVN(nvnDeviceRegisterFastClearColori) { RET(1); }
 NVN(nvnDeviceRegisterFastClearColorui) { RET(1); }
 NVN(nvnDeviceRegisterFastClearDepth) { RET(1); }
-NVN(nvnDeviceApplyDeferredFinalizes) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceApplyDeferredFinalizes\n"); }
-NVN(nvnDeviceFinalizeCommandHandle) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceFinalizeCommandHandle\n"); }
+NVN(nvnDeviceApplyDeferredFinalizes) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceApplyDeferredFinalizes\n"); }
+NVN(nvnDeviceFinalizeCommandHandle) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceFinalizeCommandHandle\n"); }
 NVN(nvnDeviceIsExternalDebuggerAttached) { RET(0); }
-NVN(nvnDeviceWalkDebugDatabase) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceWalkDebugDatabase\n"); }
+NVN(nvnDeviceWalkDebugDatabase) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnDeviceWalkDebugDatabase\n"); }
 
 // ================================================================== queue
 // QueueBuilder layout: device@0 flags@8 cmd@0xC compute@0x10 control@0x14 mem@0x18 memsize@0x20
@@ -114,13 +115,13 @@ NVN(nvnQueueBuilderGetQueueMemorySize) { RET(G(uint64_t, A(0), 0x20)); }
 NVN(nvnQueueBuilderGetMemory) { RET(G(uint64_t, A(0), 0x18)); }
 
 NVN(nvnQueueInitialize) { RET(1); }
-NVN(nvnQueueFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnQueueFinalize\n"); }
-NVN(nvnQueueSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnQueueSetDebugLabel\n"); }
+NVN(nvnQueueFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnQueueFinalize\n"); }
+NVN(nvnQueueSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnQueueSetDebugLabel\n"); }
 NVN(nvnQueueGetError) { RET(0); }
 NVN(nvnQueueGetTotalCommandMemoryUsed) { RET(0); }
 NVN(nvnQueueGetTotalControlMemoryUsed) { RET(0); }
 NVN(nvnQueueGetTotalComputeMemoryUsed) { RET(0); }
-NVN(nvnQueueResetMemoryUsageCounts) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnQueueResetMemoryUsageCounts\n"); }
+NVN(nvnQueueResetMemoryUsageCounts) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnQueueResetMemoryUsageCounts\n"); }
 // (Render thread off) A texture finalized on one game thread while another thread's nvnQueueSubmitCommands runs a list that reads it
 // through the texture pool was freed under it (its backend pointer then garbage: a crash in vk_view_int_kind, a few
 // times in a dozen runs). The two take turns; recursive, as executing a list may end up finalizing.
@@ -189,22 +190,22 @@ NVN(nvnQueueWaitSync) { RET(1); }
 // ================================================================== sync / event
 NVN(nvnSyncInitialize) { SET_HOST(A(0), calloc(1, sizeof(NvnSync))); RET(1); }
 NVN(nvnSyncFinalize) { free(HOST(NvnSync, A(0))); SET_HOST(A(0), 0); }
-NVN(nvnSyncSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnSyncSetDebugLabel\n"); }
+NVN(nvnSyncSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnSyncSetDebugLabel\n"); }
 void renderer_flush(void);
 NVN(nvnSyncWait) {  // NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED
     static int flush = -1;
     static uint64_t n;
-    if (flush < 0) flush = ENV("LARECOMP_SYNC_FLUSH") ? 1 : 0;
-    if (ENV("LARECOMP_LOG_SYNC") && n++ % 60 == 0) LOG("[nvn] SyncWait #%llu (lr %llx)\n", (unsigned long long)n, c->x[30]);
-    static int whole = -1;  // LARECOMP_SYNC_ALL=1: old behaviour, wait for all submitted work
-    if (whole < 0) whole = getenv("LARECOMP_SYNC_ALL") ? 1 : 0;
+    if (flush < 0) flush = ENV("CEUS_SYNC_FLUSH") ? 1 : 0;
+    if (ENV("CEUS_LOG_SYNC") && n++ % 60 == 0) LOG("[nvn] SyncWait #%llu (lr %llx)\n", (unsigned long long)n, c->x[30]);
+    static int whole = -1;  // CEUS_SYNC_ALL=1: old behaviour, wait for all submitted work
+    if (whole < 0) whole = getenv("CEUS_SYNC_ALL") ? 1 : 0;
     uint64_t t0 = 0;
     if (flush) { if (rq_on()) rq_flush(); else { t0 = plat_now_ns(); renderer_flush(); } }
     else if (whole) { if (rq_on()) rq_drain(); t0 = plat_now_ns(); rq_watch("SyncWait (all): the GPU", 0); renderer_sync(); }
     else {  // only the submission that holds this fence
         uint64_t seq = sync_of(A(0))->seq, q = seq;
-        static int stats = -1;  // (LARECOMP_LOG_PACE: which fences the game waits on, and how long)
-        if (stats < 0) stats = getenv("LARECOMP_LOG_PACE") != NULL;
+        static int stats = -1;  // (CEUS_LOG_PACE: which fences the game waits on, and how long)
+        if (stats < 0) stats = getenv("CEUS_LOG_PACE") != NULL;
         uint64_t behind = 0, w0 = 0;
         bool cur = false, untranslated = false;
         if (seq && rq_on()) {
@@ -214,8 +215,8 @@ NVN(nvnSyncWait) {  // NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED
         t0 = plat_now_ns();
         rq_watch("SyncWait: the GPU, submission", seq);
         renderer_wait_seq(seq);
-        static long tr_at = -1;  // (debug, rqueue.c LARECOMP_RQ_TRACE) the game thread's fence waits in those frames
-        if (tr_at < 0) tr_at = getenv("LARECOMP_RQ_TRACE") ? atol(getenv("LARECOMP_RQ_TRACE")) : 0;
+        static long tr_at = -1;  // (debug, rqueue.c CEUS_RQ_TRACE) the game thread's fence waits in those frames
+        if (tr_at < 0) tr_at = getenv("CEUS_RQ_TRACE") ? atol(getenv("CEUS_RQ_TRACE")) : 0;
         extern uint64_t renderer_present_count(void);
         if (tr_at && renderer_present_count() >= (uint64_t)tr_at && renderer_present_count() < (uint64_t)tr_at + 4)
         {
@@ -266,7 +267,7 @@ NVN(nvnEventInitialize) {
     G(uint64_t, A(0), 16) = off;
     RET(1);
 }
-NVN(nvnEventFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnEventFinalize\n"); }
+NVN(nvnEventFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnEventFinalize\n"); }
 NVN(nvnEventGetValue) { RET(*(uint32_t *)(uintptr_t)event_addr(A(0))); }
 NVN(nvnEventSignal) { *(uint32_t *)(uintptr_t)event_addr(A(0)) = (uint32_t)A(2); }
 NVN(nvnEventGetMemoryPool) { RET(G(uint64_t, A(0), 8)); }
@@ -291,7 +292,7 @@ NVN(nvnMemoryPoolInitialize) {
     p->size = G(uint64_t, A(1), 0x18);
     p->flags = G(uint32_t, A(1), 8);
     SET_HOST(A(0), p);
-    if (getenv("LARECOMP_LOG_BINDS")) LOG("[pool] %llx + %llu KB flags %#x\n", (unsigned long long)p->storage, (unsigned long long)(p->size >> 10), p->flags);
+    if (getenv("CEUS_LOG_BINDS")) LOG("[pool] %llx + %llu KB flags %#x\n", (unsigned long long)p->storage, (unsigned long long)(p->size >> 10), p->flags);
     if (npools < 256) pools[npools++] = *p;  // (debug: nvn_pool_flags_at)
     RET(1);
 }
@@ -309,7 +310,7 @@ NVN(nvnMemoryPoolFinalize) {
     free(p);
     SET_HOST(A(0), 0);
 }
-NVN(nvnMemoryPoolSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnMemoryPoolSetDebugLabel\n"); }
+NVN(nvnMemoryPoolSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnMemoryPoolSetDebugLabel\n"); }
 NVN(nvnMemoryPoolMap) { RET(HOST(NvnPool, A(0))->storage); }
 NVN(nvnMemoryPoolGetBufferAddress) { RET(HOST(NvnPool, A(0))->storage); }  // GPU address == CPU address
 NVN(nvnMemoryPoolGetSize) { RET(HOST(NvnPool, A(0))->size); }
@@ -318,7 +319,7 @@ NVN(nvnMemoryPoolFlushMappedRange) {
     NvnPool *p = HOST(NvnPool, A(0));
     backend_pool_written(p->storage + A(1), A(2));
 }
-NVN(nvnMemoryPoolInvalidateMappedRange) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnMemoryPoolInvalidateMappedRange\n"); }
+NVN(nvnMemoryPoolInvalidateMappedRange) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnMemoryPoolInvalidateMappedRange\n"); }
 NVN(nvnMemoryPoolMapVirtual) { RET(1); }
 
 // ================================================================== buffers
@@ -341,8 +342,8 @@ NVN(nvnBufferInitialize) {
     G(uint64_t, A(0), 0x20) = next_debug_id++;
     RET(1);
 }
-NVN(nvnBufferFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnBufferFinalize\n"); }
-NVN(nvnBufferSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnBufferSetDebugLabel\n"); }
+NVN(nvnBufferFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnBufferFinalize\n"); }
+NVN(nvnBufferSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnBufferSetDebugLabel\n"); }
 NVN(nvnBufferMap) { RET(G(uint64_t, A(0), 0)); }
 NVN(nvnBufferGetAddress) { RET(G(uint64_t, A(0), 0)); }
 NVN(nvnBufferGetMemoryPool) { RET(G(uint64_t, A(0), 8)); }
@@ -350,7 +351,7 @@ NVN(nvnBufferGetMemoryOffset) { RET(G(uint64_t, A(0), 0x10)); }
 NVN(nvnBufferGetSize) { RET(G(uint64_t, A(0), 0x18)); }
 NVN(nvnBufferGetDebugID) { RET(G(uint64_t, A(0), 0x20)); }
 NVN(nvnBufferFlushMappedRange) { backend_pool_written(G(uint64_t, A(0), 0) + A(1), A(2)); }
-NVN(nvnBufferInvalidateMappedRange) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnBufferInvalidateMappedRange\n"); }
+NVN(nvnBufferInvalidateMappedRange) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnBufferInvalidateMappedRange\n"); }
 
 // ================================================================== textures
 // TextureBuilder: device@0 flags@8 target@0xC width@0x10 height@0x14 depth@0x18 levels@0x1C
@@ -432,7 +433,7 @@ static void builder_layout(uint64_t b, TexLayout *t) {
     // from the driver default: NVNpackagedTextureLayout's low word is log2(GOBs per block).
     uint64_t pl = G(uint64_t, b, 0x50);
     if (pl && (uint32_t)pl <= 5) t->block_height_log2 = (uint32_t)pl;
-    if (pl && ENV("LARECOMP_LOG_PACKAGED")) {
+    if (pl && ENV("CEUS_LOG_PACKAGED")) {
         static int n;
         if (n++ < 4000) LOG("[nvn] packaged layout %016llx fmt %#x %ux%u lv %u -> default bh %u\n", pl, G(uint32_t, b, 0x20), t->width, t->height, t->levels, t->block_height_log2);
     }
@@ -586,8 +587,8 @@ NVN(nvnTextureGetRawStorageClass) { RET(0); }
 NVN(nvnTextureGetSparseTileLayout) { RET(0); }
 NVN(nvnTextureGetZCullStorageSize) { RET(0); }
 NVN(nvnTextureCompare) { RET(A(0) == A(1)); }
-NVN(nvnTextureFlushTexels) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnTextureFlushTexels\n"); }
-NVN(nvnTextureInvalidateTexels) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnTextureInvalidateTexels\n"); }
+NVN(nvnTextureFlushTexels) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnTextureFlushTexels\n"); }
+NVN(nvnTextureInvalidateTexels) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnTextureInvalidateTexels\n"); }
 
 // Texture views (our layout inside the guest struct: only our fields are written - Pokémon Legends Z-A keeps
 // views in 32-byte pool slots, and clearing 0x28 bytes broke the next slot's free-list link)
@@ -672,7 +673,7 @@ NVN(nvnSamplerBuilderSetBorderColori) { memcpy(SD->border, AP(1), 16); }
 NVN(nvnSamplerBuilderSetBorderColorui) { memcpy(SD->border, AP(1), 16); }
 NVN(nvnSamplerBuilderSetMaxAnisotropy) { SD->max_aniso = AF(0); }
 NVN(nvnSamplerBuilderSetReductionFilter) { SD->reduction = (uint32_t)A(1); }
-NVN(nvnSamplerBuilderSetLodSnap) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnSamplerBuilderSetLodSnap\n"); }
+NVN(nvnSamplerBuilderSetLodSnap) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnSamplerBuilderSetLodSnap\n"); }
 NVN(nvnSamplerBuilderGetDevice) { RET(G(uint64_t, A(0), 0)); }
 NVN(nvnSamplerBuilderGetMinMagFilter) { *(uint32_t *)AP(1) = SD->min_filter; *(uint32_t *)AP(2) = SD->mag_filter; }
 NVN(nvnSamplerBuilderGetWrapMode) { for (int i = 0; i < 3; i++) *(uint32_t *)AP(1 + i) = SD->wrap[i]; }
@@ -693,7 +694,7 @@ NVN(nvnSamplerInitialize) {
     RET(1);
 }
 NVN(nvnSamplerFinalize) { free(HOST(NvnSamplerDesc, A(0))); SET_HOST(A(0), 0); }
-NVN(nvnSamplerSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnSamplerSetDebugLabel\n"); }
+NVN(nvnSamplerSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnSamplerSetDebugLabel\n"); }
 #define SMP HOST(NvnSamplerDesc, A(0))
 NVN(nvnSamplerGetMinMagFilter) { *(uint32_t *)AP(1) = SMP->min_filter; *(uint32_t *)AP(2) = SMP->mag_filter; }
 NVN(nvnSamplerGetWrapMode) { for (int i = 0; i < 3; i++) *(uint32_t *)AP(1 + i) = SMP->wrap[i]; }
@@ -736,8 +737,8 @@ NVN(nvnTexturePoolInitialize) {
     desc_pool_init(A(0), A(1), A(2), (int)A(3), sizeof(NvnTexEntry), g_texture_pools);
     RET(1);
 }
-NVN(nvnTexturePoolFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnTexturePoolFinalize\n"); }
-NVN(nvnTexturePoolSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnTexturePoolSetDebugLabel\n"); }
+NVN(nvnTexturePoolFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnTexturePoolFinalize\n"); }
+NVN(nvnTexturePoolSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnTexturePoolSetDebugLabel\n"); }
 NVN(nvnTexturePoolGetMemoryPool) { RET(G(uint64_t, A(0), 8)); }
 NVN(nvnTexturePoolGetMemoryOffset) { RET(G(uint64_t, A(0), 16)); }
 NVN(nvnTexturePoolGetSize) { RET(G(uint32_t, A(0), 24)); }
@@ -745,7 +746,7 @@ NVN(nvnTexturePoolGetSize) { RET(G(uint32_t, A(0), 24)); }
 // destruction...), so the lists submitted before it are translated with the slot as it was. The render thread runs
 // about a frame behind the game, and Pokémon Z-A's UI registers another texture in the same slot from one frame to
 // the next (a layout's texture pattern animation: the battle moves' type symbols all showed the first one, Normal's,
-// whenever the translation saw the next frame's registration). LARECOMP_POOL_IMMEDIATE=1: applied at once, as before.
+// whenever the translation saw the next frame's registration). CEUS_POOL_IMMEDIATE=1: applied at once, as before.
 typedef struct { NvnDescPool *d; int id; NvnTexture *tex; bool has_view; NvnTextureView view; } PoolReg;
 typedef struct { int n, cap; PoolReg r[]; } PoolRegs;
 static PoolRegs *g_regs;  // (g_pool_lock) not queued yet
@@ -784,7 +785,7 @@ static void register_texture(Cpu *c) {
     if (r.has_view) memcpy(&r.view, AP(3), sizeof r.view);
     if (r.has_view) nvn_texture_note_view(r.tex, &r.view);
     static int immediate = -1;
-    if (immediate < 0) immediate = ENV("LARECOMP_POOL_IMMEDIATE") != NULL;
+    if (immediate < 0) immediate = ENV("CEUS_POOL_IMMEDIATE") != NULL;
     pthread_mutex_lock(&g_pool_lock);
     if (immediate || !rq_on()) pool_reg_apply(&r);
     else {
@@ -805,7 +806,7 @@ static void register_texture(Cpu *c) {
     // (Queued after the lock: enqueue takes the registrations above with it.)
     static int prefetch = -1;
     // (F1 > Compatibility)
-    if (prefetch < 0) prefetch = gpu_feature_on(GPU_TEX_PREFETCH, "LARECOMP_TEX_PREFETCH");
+    if (prefetch < 0) prefetch = gpu_feature_on(GPU_TEX_PREFETCH, "CEUS_TEX_PREFETCH");
     if (prefetch && r.tex && rq_on() && !(r.tex->flags & (0x1 | 0x8 | 0x40))) rq_prefetch_texture(r.tex);
 }
 
@@ -852,8 +853,8 @@ NVN(nvnSamplerPoolInitialize) {
     desc_pool_init(A(0), A(1), A(2), (int)A(3), sizeof(NvnSamplerDesc), g_sampler_pools);
     RET(1);
 }
-NVN(nvnSamplerPoolFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnSamplerPoolFinalize\n"); }
-NVN(nvnSamplerPoolSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnSamplerPoolSetDebugLabel\n"); }
+NVN(nvnSamplerPoolFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnSamplerPoolFinalize\n"); }
+NVN(nvnSamplerPoolSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnSamplerPoolSetDebugLabel\n"); }
 NVN(nvnSamplerPoolGetMemoryPool) { RET(G(uint64_t, A(0), 8)); }
 NVN(nvnSamplerPoolGetMemoryOffset) { RET(G(uint64_t, A(0), 16)); }
 NVN(nvnSamplerPoolGetSize) { RET(G(uint32_t, A(0), 24)); }
@@ -875,8 +876,8 @@ NvnDescPool *nvn_find_pool(NvnDescPool **reg, uint64_t guest_pool) {
 // ================================================================== programs
 NVN(nvnProgramInitialize) { SET_HOST(A(0), calloc(1, sizeof(NvnProgram))); RET(1); }
 NVN(nvnProgramFinalize) { free(HOST(NvnProgram, A(0))); SET_HOST(A(0), 0); }
-NVN(nvnProgramSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnProgramSetDebugLabel\n"); }
-NVN(nvnProgramSetSampleShading) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnProgramSetSampleShading\n"); }
+NVN(nvnProgramSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnProgramSetDebugLabel\n"); }
+NVN(nvnProgramSetSampleShading) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnProgramSetSampleShading\n"); }
 NVN(nvnProgramSetSubroutineLinkage) { RET(1); }
 static void set_shaders(Cpu *c, int stride) {
     NvnProgram *p = HOST(NvnProgram, A(0));
@@ -916,10 +917,10 @@ NVN(nvnProgramSetShadersExt) { set_shaders(c, 24); } // NVNshaderDataExt {data, 
 // ================================================================== window
 // WindowBuilder: device@0 native@8 num@0x10 textures@0x18 interval@0x20 active@0x24
 NVN(nvnWindowBuilderSetDevice) { G(uint64_t, A(0), 0) = A(1); }
-NVN(nvnWindowBuilderSetDefaults) { memset(AP(0) + 8, 0, 0x20); G(uint32_t, A(0), 0x20) = 1; }
+NVN(nvnWindowBuilderSetDefaults) { memset(AP(0) + 8, 0, 0x20); G(uint32_t, A(0), 0x20) = CEUS_VSYNCS_PER_FRAME; }
 NVN(nvnWindowBuilderSetNativeWindow) { G(uint64_t, A(0), 8) = A(1); }
 NVN(nvnWindowBuilderSetTextures) { G(uint32_t, A(0), 0x10) = (uint32_t)A(1); G(uint64_t, A(0), 0x18) = A(2); }
-NVN(nvnWindowBuilderSetPresentInterval) { G(uint32_t, A(0), 0x20) = (uint32_t)A(1); }
+NVN(nvnWindowBuilderSetPresentInterval) { G(uint32_t, A(0), 0x20) = CEUS_VSYNCS_PER_FRAME; }
 NVN(nvnWindowBuilderSetNumActiveTextures) { G(uint32_t, A(0), 0x24) = (uint32_t)A(1); }
 NVN(nvnWindowBuilderGetDevice) { RET(G(uint64_t, A(0), 0)); }
 NVN(nvnWindowBuilderGetNativeWindow) { RET(G(uint64_t, A(0), 8)); }
@@ -936,32 +937,21 @@ NVN(nvnWindowInitialize) {
     w->num = (int)G(uint32_t, A(1), 0x10);
     if (w->num > 8) w->num = 8;
     memcpy(w->textures, (void *)(uintptr_t)G(uint64_t, A(1), 0x18), w->num * 8);
-    w->interval = (int)G(uint32_t, A(1), 0x20);
+    w->interval = CEUS_VSYNCS_PER_FRAME;
     w->active = G(uint32_t, A(1), 0x24) ? (int)G(uint32_t, A(1), 0x24) : w->num;
     SET_HOST(A(0), w);
     LOG("[nvn] window with %d textures\n", w->num);
     RET(1);
 }
-NVN(nvnWindowFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnWindowFinalize\n"); }
-NVN(nvnWindowSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnWindowSetDebugLabel\n"); }
+NVN(nvnWindowFinalize) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnWindowFinalize\n"); }
+NVN(nvnWindowSetDebugLabel) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnWindowSetDebugLabel\n"); }
 #define WIN HOST(NvnWindow, A(0))
 NVN(nvnWindowGetNativeWindow) { RET(0); }
 NVN(nvnWindowGetNumTextures) { RET(WIN->num); }
 NVN(nvnWindowGetNumActiveTextures) { RET(WIN->active); }
 NVN(nvnWindowSetNumActiveTextures) { WIN->active = (int)A(1); }
-extern bool rt_pla_is_60fps(void);
-NVN(nvnWindowGetPresentInterval) {
-    if (rt_pla_is_60fps() && WIN->interval > 1) WIN->interval = 1;
-    RET(WIN->interval);
-}
-NVN(nvnWindowSetPresentInterval) {  // (the game's 60 / 30 fps mode: 1 / 2; LARECOMP_LOG_INTERVAL=1 logs each change)
-    static int log = -1;
-    if (log < 0) log = getenv("LARECOMP_LOG_INTERVAL") != NULL;
-    int want = (int)A(1);
-    if (rt_pla_is_60fps() && want > 1) want = 1;
-    if (log && WIN->interval != want) LOG("[nvn] present interval %d -> %d (req %d)\n", WIN->interval, want, (int)A(1));
-    WIN->interval = want;
-}
+NVN(nvnWindowGetPresentInterval) { RET(WIN->interval); }
+NVN(nvnWindowSetPresentInterval) { WIN->interval = CEUS_VSYNCS_PER_FRAME; }
 NVN(nvnWindowSetCrop) { int *cr = WIN->crop; cr[0] = (int)A(1); cr[1] = (int)A(2); cr[2] = (int)A(3); cr[3] = (int)A(4); }
 NVN(nvnWindowGetCrop) { memcpy(AP(1), WIN->crop, 16); }
 NVN(nvnWindowAcquireTexture) {
@@ -981,45 +971,6 @@ NVN(nvnQueueAcquireTexture) {
     w->next = (w->next + 1) % (w->active ? w->active : 1);
     RET(0);
 }
-// The console presents once per `interval` vsyncs of its 60 Hz display (Pokémon Z-A: 2, 30 fps) and the game steps its
-// world a fixed amount per frame, so presenting at the host's pace (mailbox, a 75 / 144 Hz monitor) sped it up.
-// LARECOMP_PRESENT_INTERVAL=<n> overrides the game's interval (0: no pacing).
-static void present_pace(int interval) {
-    static int forced = -2;
-    static uint64_t next;
-    if (forced == -2) forced = ENV("LARECOMP_PRESENT_INTERVAL") ? atoi(ENV("LARECOMP_PRESENT_INTERVAL")) : -1;
-    if (forced >= 0) interval = forced;
-    extern bool rt_pla_is_60fps(void);
-    // (not frame generation: it presents its own in-between frame - with the game paced at 60 on a 30 fps clock the
-    // world ran twice as fast)
-    // (Pokémon Legends: Arceus: the pace follows the frame clock's mode alone - rt_pla_is_60fps, which LARECOMP_FPS
-    // overrides; with the setting's fps60 here too, LARECOMP_FPS=30 over a 60 fps ini paced 60 on a 30 fps clock: 2x)
-    extern int g_game_is_la;
-    if ((g_game_is_la ? g_settings.fps60 || rt_pla_is_60fps() : rt_pla_is_60fps()) && interval > 1) interval = 1;
-    static int logged = -12345;
-    if (interval != logged) { logged = interval; LOG("[nvn] present interval %d\n", interval); }
-    extern int g_out_present_interval;  // (output_scale.c: dynamic resolution's frame budget)
-    g_out_present_interval = interval;
-    // Uncapped (VSync: Off (Unlimited)): no sleep pacing - only where the game's clock follows the real frame time (60 fps:
-    // dynamic delta-time, runtime/hle/framepace.c). At 30 fps every frame is a fixed 1/30 s of game time, so presenting
-    // unpaced ran the game as fast as the PC drew it: 1.5x in the field (46 fps), 8x in menus (275 fps) - frame
-    // generation, which forced the 60 fps clock, used to hide it (test of 2026-11-13).
-    extern void pace_report(int interval, bool paced);  // (runtime/hle/framepace.c: the log's [speed] lines)
-    // Pokémon Legends: Arceus: never unpaced, whatever VSync says - its frame-counting systems (thrown food, menus,
-    // dialogue) run as fast as the frames: 60 fps + VSync off (Unlimited) drew menus at 190 fps, ~6x their speed, and
-    // food vanished before Pokémon reached it ([speed] lines of 2026-11-13). "Unlimited" still presents without waiting
-    // for the display, capped at the chosen 30 / 60. LARECOMP_PRESENT_INTERVAL=0: unpaced, for tests.
-    extern int g_game_is_la;
-    bool paced = !(interval <= 0 || (g_settings.vsync == 2 && g_game_is_la && rt_pla_is_60fps()));
-    pace_report(interval, paced);
-    if (!paced) return;
-    if (interval > 4) interval = 1;  // (not a sane interval: the console's default)
-    uint64_t period = 16666667ull * (uint64_t)interval, now = plat_now_ns();
-    if (next > now && next - now <= period) plat_sleep_until_ns(next);
-    else next = now;  // (first frame, or more than a period late: no catching up)
-    next += period;
-}
-
 NVN(nvnQueuePresentTexture) {
     NvnWindow *w = HOST(NvnWindow, A(1));
     int i = (int)A(2);
@@ -1035,7 +986,7 @@ NVN(nvnQueuePresentTexture) {
             g_present_tex[0] = pt ? (int)pt->width : 0;
             g_present_tex[1] = pt ? (int)pt->height : 0;
         }
-        present_pace(w->interval);
+        pace_present();
         backend_present(HOST(NvnTexture, w->textures[i]));
         if (i < 8) w->present_seq[i] = renderer_fence_seq();  // (the submission just presented)
     }
@@ -1054,9 +1005,9 @@ NVN(nvnBlendStateSetBlendFunc) {
 }
 NVN(nvnBlendStateSetBlendEquation) { G(uint8_t, A(0), 5) = (uint8_t)A(1); G(uint8_t, A(0), 6) = (uint8_t)A(2); }
 NVN(nvnBlendStateSetAdvancedMode) { G(uint8_t, A(0), 7) = (uint8_t)A(1); }
-NVN(nvnBlendStateSetAdvancedOverlap) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnBlendStateSetAdvancedOverlap\n"); }
-NVN(nvnBlendStateSetAdvancedPremultipliedSrc) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnBlendStateSetAdvancedPremultipliedSrc\n"); }
-NVN(nvnBlendStateSetAdvancedNormalizedDst) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnBlendStateSetAdvancedNormalizedDst\n"); }
+NVN(nvnBlendStateSetAdvancedOverlap) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnBlendStateSetAdvancedOverlap\n"); }
+NVN(nvnBlendStateSetAdvancedPremultipliedSrc) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnBlendStateSetAdvancedPremultipliedSrc\n"); }
+NVN(nvnBlendStateSetAdvancedNormalizedDst) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnBlendStateSetAdvancedNormalizedDst\n"); }
 NVN(nvnBlendStateGetBlendTarget) { RET(G(uint8_t, A(0), 0)); }
 NVN(nvnBlendStateGetBlendFunc) {
     uint8_t *b = AP(0);
@@ -1140,9 +1091,9 @@ NVN(nvnMultisampleStateSetAlphaToCoverageDither) { G(uint8_t, A(0), 0xD) = (uint
 NVN(nvnMultisampleStateSetCoverageToColorEnable) { G(uint8_t, A(0), 0xE) = (uint8_t)A(1); }
 NVN(nvnMultisampleStateSetCoverageToColorOutput) { G(uint8_t, A(0), 0xF) = (uint8_t)A(1); }
 NVN(nvnMultisampleStateSetCoverageModulationMode) { G(uint8_t, A(0), 0x10) = (uint8_t)A(1); }
-NVN(nvnMultisampleStateSetSampleLocations) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnMultisampleStateSetSampleLocations\n"); }
-NVN(nvnMultisampleStateSetSampleLocationsEnable) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnMultisampleStateSetSampleLocationsEnable\n"); }
-NVN(nvnMultisampleStateSetSampleLocationsGridEnable) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnMultisampleStateSetSampleLocationsGridEnable\n"); }
+NVN(nvnMultisampleStateSetSampleLocations) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnMultisampleStateSetSampleLocations\n"); }
+NVN(nvnMultisampleStateSetSampleLocationsEnable) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnMultisampleStateSetSampleLocationsEnable\n"); }
+NVN(nvnMultisampleStateSetSampleLocationsGridEnable) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnMultisampleStateSetSampleLocationsGridEnable\n"); }
 NVN(nvnMultisampleStateGetMultisampleEnable) { RET(G(uint8_t, A(0), 0)); }
 NVN(nvnMultisampleStateGetSamples) { RET(G(uint32_t, A(0), 4)); }
 NVN(nvnMultisampleStateGetRasterSamples) { RET(G(uint32_t, A(0), 8)); }
@@ -1152,7 +1103,7 @@ NVN(nvnMultisampleStateGetCoverageToColorEnable) { RET(G(uint8_t, A(0), 0xE)); }
 NVN(nvnMultisampleStateGetCoverageToColorOutput) { RET(G(uint8_t, A(0), 0xF)); }
 NVN(nvnMultisampleStateGetCoverageModulationMode) { RET(G(uint8_t, A(0), 0x10)); }
 NVN(nvnMultisampleStateGetSampleLocationsEnable) { RET(0); }
-NVN(nvnMultisampleStateGetSampleLocationsGrid) { (void)c; static int seen_; if (!seen_++ && ENV("LARECOMP_LOG_NOOP")) LOG("[nvn] no-op called: nvnMultisampleStateGetSampleLocationsGrid\n"); }
+NVN(nvnMultisampleStateGetSampleLocationsGrid) { (void)c; static int seen_; if (!seen_++ && ENV("CEUS_LOG_NOOP")) LOG("[nvn] no-op called: nvnMultisampleStateGetSampleLocationsGrid\n"); }
 NVN(nvnMultisampleStateGetSampleLocationsGridEnable) { RET(0); }
 
 // PolygonState (4): cull, front face, polygon mode, offset enables

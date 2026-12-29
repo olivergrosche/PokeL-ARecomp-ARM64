@@ -73,14 +73,25 @@ with tempfile.TemporaryDirectory() as temporary:
     compiler = shutil.which(cc[0]); assert compiler
     relocated = tmp/'relocated'/Path(compiler).name
     # The native helper receives its normal argv; the process bridge invokes the fixture script.
-    os.environ['LARECOMP_GEN'] = str(generator)
-    os.environ['LARECOMP_CC'] = compiler
+    os.environ['CEUS_GEN'] = str(generator)
+    os.environ['CEUS_CC'] = compiler
     if os.name == 'nt':
         stub=tmp/'stub.c'; stub.write_text('int fixture_export;\n')
-        subprocess.run(cc+[str(stub),'-shared','-Wl,--out-implib,'+str(resources/'build/lasrecomp.dll.a'),
+        subprocess.run(cc+[str(stub),'-shared','-Wl,--out-implib,'+str(resources/'build/Ceus.dll.a'),
                            '-o',str(tmp/'stub.dll')],check=True)
     objects=[]
-    for source in ('runtime/gamebuild.c',):
+    host=tmp/'host.c'
+    host.write_text(r'''
+#include "gamelib.h"
+int SDL_GetNumLogicalCPUCores(void) { return 8; }
+int SDL_GetSystemRAM(void) { return 16384; }
+bool gamelib_old_cpu(void) { return false; }
+bool gamelib_want_id(const char *dir, char *id, size_t n) { return gamelib_full_id(dir,id,n); }
+bool ceus_cheats_code_active(void) { return false; }
+bool ceus_cheats_patch_nso(const char *from, const char *to) { return false; }
+unsigned long plat_proc_last_exit_code(void) { return 0; }
+''')
+    for source in ('runtime/gamebuild.c',str(host)):
         obj=tmp/(Path(source).stem+'.o'); objects.append(str(obj))
         subprocess.run(cc+['-std=gnu11','-fPIC','-Iruntime','-DGAMELIB_ID="cache-fixture"',
                            '-DGAMELIB_CFLAGS="-O0 -fPIC"','-DGAMELIB_SHARED="-shared"',
@@ -158,7 +169,7 @@ with tempfile.TemporaryDirectory() as temporary:
         assert run(),why.value
         assert not generators() and len(compiles())==10-saved
         assert not (work/'main').exists() and not (work/'sdk').exists() and not (work/'in-progress').exists()
-        output=next(p for p in game.glob('lasgame.*') if p.suffix!='.id')
+        output=next(p for p in game.glob('ceusgame.*') if p.suffix!='.id')
         before=hashlib.sha256(output.read_bytes()).digest()
         (work/'main_000.o').write_bytes(b'corrupt')
         assert run(),why.value
@@ -183,7 +194,7 @@ with tempfile.TemporaryDirectory() as temporary:
         assert len(generators())==2 and len(compiles())==1
         relocated.parent.mkdir()
         shutil.copy(compiler, relocated) # contents/mode only; macOS system file flags are not part of the identity
-        os.environ['LARECOMP_CC'] = str(relocated)
+        os.environ['CEUS_CC'] = str(relocated)
         assert run(),why.value
         assert len(generators())==2 and len(compiles())==1 # moving the same binary does not recompile every object
         (resources/'runtime/cpu.h').write_text('/* changed header */\n')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boss souls and mini-boss souls (LAS Recomp randomizer options "Boss souls" / "Mini-boss souls", request keys
+"""Boss souls and mini-boss souls (Ceus randomizer options "Boss souls" / "Mini-boss souls", request keys
 boss-souls / miniboss-souls).
 
 Each dungeon boss (8 + the Color Dungeon's Evil Orb) and each dungeon mini-boss kind (Rolling Bones, Hinox, ...: one

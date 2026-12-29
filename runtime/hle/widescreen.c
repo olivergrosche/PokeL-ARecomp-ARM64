@@ -16,20 +16,20 @@ static float g_wide = 1.0f;  // output aspect divided by 16:9 (1 = normal)
 void widescreen_set_factor(float f) { g_wide = f; }
 float widescreen_factor(void) { return g_wide; }
 
-// Pokémon Legends: Arceus: its perspective cameras' aspect, read by the projection builder (tools/pla_patches.py,
+// Pokémon Legends: Arceus: its perspective cameras' aspect, read by the projection builder (tools/ceus_patches.py,
 // 0x7002994e2c; the math: widescreen_proj.h). Every 16:9 camera follows the window's shape - the main view, battles,
 // cutscenes - so the picture fills the reshaped render targets unstretched, and what the game derives from the built
-// matrix sees the wider view too. The aspect field itself keeps the game's 16:9. LARECOMP_NO_WIDESCREEN=1 (or F1 > Aspect ratio > Original 16:9): g_wide stays 1, the game's own
+// matrix sees the wider view too. The aspect field itself keeps the game's 16:9. CEUS_NO_WIDESCREEN=1 (or F1 > Aspect ratio > Original 16:9): g_wide stays 1, the game's own
 // projection. Before (v0.26.5) the vertex uniforms were rescaled after the fact (exec.c), which missed the camera.
 #include "widescreen_proj.h"
 // F1 > Video > Field of view, here too: a 16:9 perspective camera's tan(fovy / 2) times tan(fov / 2) / tan(30 deg) (60:
 // the game's own view). Every matrix the game builds sees it - the scene, its particles and fire, Pokémon's eyes and
 // alert marks, culling. Scaled afterwards in the scene camera's uniforms instead (exec.c, v0.26.6 and before), only the
 // draws reading that buffer widened: at fov 90 (x0.577) torch fire, Ponyta's mane and the alert marks stayed where
-// the 60-degree view had them (user screenshots, 2026-11-14). LARECOMP_FOV_UBO=1: the old way.
-static float pla_fov_tan_scale(void) {
+// the 60-degree view had them (user screenshots, 2026-11-14). CEUS_FOV_UBO=1: the old way.
+static float ceus_fov_tan_scale(void) {
     static int ubo = -1;
-    if (ubo < 0) ubo = ENV("LARECOMP_FOV_UBO") && atoi(ENV("LARECOMP_FOV_UBO")) != 0;
+    if (ubo < 0) ubo = ENV("CEUS_FOV_UBO") && atoi(ENV("CEUS_FOV_UBO")) != 0;
     int fov = g_settings.fov;
     if (ubo || fov < FOV_MIN || fov > FOV_MAX || fov == FOV_DEFAULT) return 1.0f;
     return tanf((float)fov * 0.5f * (float)M_PI / 180.0f) / tanf(30.0f * (float)M_PI / 180.0f);
@@ -37,14 +37,14 @@ static float pla_fov_tan_scale(void) {
 
 // Cameras that keep their own fovy: 2D content laid out in front of a perspective camera, sized for its view - the
 // title screen's scene picture (a 30-degree camera; the field's is 50), which shrank to a 0.58 box at fov 90
-// (2026-11-14). LARECOMP_FOV_KEEP=<deg>,<deg>...: the fovy values (+-0.05 degrees) left alone instead of 30 (empty:
+// (2026-11-14). CEUS_FOV_KEEP=<deg>,<deg>...: the fovy values (+-0.05 degrees) left alone instead of 30 (empty:
 // none). Every new camera's fovy and aspect is logged ("[fov] camera seen", 48 at most) to find them.
 static bool fov_keep(float deg) {
     static float keep[16];
     static int nkeep = -1;
     if (nkeep < 0) {
         nkeep = 0;
-        const char *e = ENV("LARECOMP_FOV_KEEP");
+        const char *e = ENV("CEUS_FOV_KEEP");
         if (!e) keep[nkeep++] = 30.0f;  // (the title screen's camera)
         for (const char *p = e; p && *p && nkeep < 16;) {
             keep[nkeep++] = (float)atof(p);
@@ -71,7 +71,7 @@ static void fov_seen(float aspect, float deg) {
 // x and y (centred) so it covers the screen at a wider field of view. The damage vignette (the brush-stroke frame when
 // the player is hurt: a 96-vertex mesh in front of the camera, the one draw of its pass without depth testing - F9 dump
 // of 2026-11-14, pass 79; the 3996-index draws next to it are the flowers): at fov 90 it shrank to a box in the middle
-// of the screen. LARECOMP_FOV_STRETCH_FS=<hex hash>,...: other fragment shader hashes as well (F9's frame dump lists
+// of the screen. CEUS_FOV_STRETCH_FS=<hex hash>,...: other fragment shader hashes as well (F9's frame dump lists
 // every draw's); each one is logged the first time it is stretched.
 float fov_effect_stretch(uint64_t fs_hash) {
     static uint64_t k[16];
@@ -79,13 +79,13 @@ float fov_effect_stretch(uint64_t fs_hash) {
     if (nk < 0) {
         nk = 0;
         k[nk++] = 0x850d6a5d7a51e34bull;  // damage vignette
-        for (const char *p = ENV("LARECOMP_FOV_STRETCH_FS"); p && *p && nk < 16;) {
+        for (const char *p = ENV("CEUS_FOV_STRETCH_FS"); p && *p && nk < 16;) {
             k[nk++] = strtoull(p, NULL, 16);
             p = strchr(p, ',');
             if (p) p++;
         }
     }
-    float t = pla_fov_tan_scale();
+    float t = ceus_fov_tan_scale();
     if (t == 1.0f || g_game_is_la) return 1.0f;
     static uint16_t logged;
     for (int i = 0; i < nk; i++)
@@ -99,8 +99,8 @@ float fov_effect_stretch(uint64_t fs_hash) {
     return 1.0f;
 }
 
-float rt_pla_proj_aspect(float aspect, float *half_fovy) {
-    float t = pla_fov_tan_scale(), deg = *half_fovy * 360.0f / (float)M_PI;
+float rt_ceus_proj_aspect(float aspect, float *half_fovy) {
+    float t = ceus_fov_tan_scale(), deg = *half_fovy * 360.0f / (float)M_PI;
     fov_seen(aspect, deg);
     if (t != 1.0f && fabsf(aspect - WIDESCREEN_PROJ_ASPECT_16_9) < 0.01f && *half_fovy > 0.0f && *half_fovy < 1.5707f &&
         !fov_keep(deg)) {
@@ -177,8 +177,8 @@ bool widescreen_ui_pane_partial(const float *u, uint64_t size) {
 // game's own layout and shape; full-screen panes (fades, menu backdrops) still fill the window. Its text (labels,
 // counts: "Poké Balls", "48") is drawn by the font renderer, not as a pane: 128-byte vertex uniforms whose first 16
 // floats are the layout's projection and the text's place in one matrix (rows, y down: scale / 960, -scale / 540, the
-// translation in the last column; found 2026-11-12 with LARECOMP_DEBUG_FRAME + LARECOMP_DEBUG_DATA) - boxed alike.
-// LARECOMP_WIDE_UI_BOX=0: as before (stretched).
+// translation in the last column; found 2026-11-12 with CEUS_DEBUG_FRAME + CEUS_DEBUG_DATA) - boxed alike.
+// CEUS_WIDE_UI_BOX=0: as before (stretched).
 static bool ui_text_draw(const float *u, uint64_t size) {
     if (!u || size != 128) return false;
     if (u[12] != 0 || u[13] != 0 || u[14] != 0 || u[15] != 1) return false;  // (affine: no 3D view-projection)
@@ -191,14 +191,14 @@ static bool ui_text_draw(const float *u, uint64_t size) {
 }
 bool widescreen_ui_boxed(const float *u, uint64_t size) {
     static int on = -1;
-    if (on < 0) on = !ENV("LARECOMP_WIDE_UI_BOX") || atoi(ENV("LARECOMP_WIDE_UI_BOX")) != 0;
+    if (on < 0) on = !ENV("CEUS_WIDE_UI_BOX") || atoi(ENV("CEUS_WIDE_UI_BOX")) != 0;
     return on && !g_game_is_la && (widescreen_ui_pane_partial(u, size) || ui_text_draw(u, size));
 }
 
 // Off in rooms that should keep 16:9 framing (interiors, dungeons) -- see widescreen_update.
 static bool g_allowed = true;
 static bool g_indoor;
-bool widescreen_allowed(void) { return g_allowed && g_settings.aspect == ASPECT_UNLOCKED && !ENV("LARECOMP_NO_WIDESCREEN"); }
+bool widescreen_allowed(void) { return g_allowed && g_settings.aspect == ASPECT_UNLOCKED && !ENV("CEUS_NO_WIDESCREEN"); }
 void widescreen_set_allowed(bool on) { g_allowed = on; }
 
 // Interiors and dungeons use cameras that never load the patched overworld aspect (site 0). Count
@@ -215,14 +215,14 @@ void widescreen_frame_end(uint64_t frame) {
     bool was = g_indoor;
     if (!g_indoor && g_indoor_streak >= 3) g_indoor = true;
     if (g_indoor && g_outdoor_streak >= 1) g_indoor = false;
-    if (was != g_indoor && ENV("LARECOMP_LOG_INDOOR"))
+    if (was != g_indoor && ENV("CEUS_LOG_INDOOR"))
         LOG("[widescreen] %s at frame %llu\n", g_indoor ? "interior (16:9 framing)" : "overworld (wide)", (unsigned long long)frame);
 }
 
 float rt_aspect_site(int site) {
     if (site == 0) { extern uint64_t renderer_present_count(void); g_site0_frame = renderer_present_count(); }
     static long mask = -2;
-    if (mask == -2) mask = getenv("LARECOMP_ASPECT_SITES") ? strtol(getenv("LARECOMP_ASPECT_SITES"), NULL, 0) : -1;
+    if (mask == -2) mask = getenv("CEUS_ASPECT_SITES") ? strtol(getenv("CEUS_ASPECT_SITES"), NULL, 0) : -1;
     float base = 16.0f / 9.0f;
     if (mask != -1 && !(mask & (1L << site))) return base;
     return base * g_wide;  // the output's aspect (wider or narrower than 16:9)
@@ -231,7 +231,7 @@ float rt_aspect_site(int site) {
 // Culling aspect: the game's own value (camera field), widened like the camera.
 float rt_cull_aspect(float orig) {
     static float last = -1;
-    if (orig != last && ENV("LARECOMP_LOG_CULL")) { LOG("[widescreen] culling aspect field %f\n", orig); last = orig; }
+    if (orig != last && ENV("CEUS_LOG_CULL")) { LOG("[widescreen] culling aspect field %f\n", orig); last = orig; }
     return rt_aspect_site(6) * (orig > 0.1f && orig < 10.0f ? orig / (16.0f / 9.0f) : 1.0f);
 }
 
@@ -246,7 +246,7 @@ float rt_skysea_margin(void) {
 // for tall outputs (factor < 1) widened so the horizontal view stays what the game shows at 16:9.
 float rt_fovy(float orig) {
     static float last = -1;
-    if (orig != last && ENV("LARECOMP_LOG_CULL")) { LOG("[widescreen] fovy field %f\n", orig); last = orig; }
+    if (orig != last && ENV("CEUS_LOG_CULL")) { LOG("[widescreen] fovy field %f\n", orig); last = orig; }
     if (!(orig > 0)) return orig;
     bool degrees = orig > 3.2f;  // radians otherwise
     float half = (degrees ? orig * (float)M_PI / 180.0f : orig) * 0.5f;
@@ -266,7 +266,7 @@ static uint64_t g_indoor_frame;
 float rt_indoor_aspect(void) {
     extern uint64_t renderer_present_count(void);
     uint64_t f = renderer_present_count();
-    if (ENV("LARECOMP_LOG_INDOOR") && f / 60 != g_indoor_frame / 60) LOG("[widescreen] indoor at frame %llu\n", (unsigned long long)f);
+    if (ENV("CEUS_LOG_INDOOR") && f / 60 != g_indoor_frame / 60) LOG("[widescreen] indoor at frame %llu\n", (unsigned long long)f);
     g_indoor_frame = f;
     return 16.0f / 9.0f;
 }
@@ -297,9 +297,9 @@ static bool level_is_interior(void) {
 bool widescreen_frame_boxed(uint64_t frame) {
     // Another game (Pokémon Legends: Arceus): nothing below applies - game_in_play() is Link's Awakening's and is 0
     // there, which boxed every frame: the centre 1/wide of the reshaped image drawn into a 16:9 box (issue #1, 32:9:
-    // black bars beside a 2x stretched picture). Its cameras follow the window (rt_pla_proj_aspect): the whole image.
-    // LARECOMP_PLA_BOX=1: boxed as before.
-    if (!g_game_is_la) return ENV("LARECOMP_PLA_BOX") && strcmp(ENV("LARECOMP_PLA_BOX"), "0") != 0;
+    // black bars beside a 2x stretched picture). Its cameras follow the window (rt_ceus_proj_aspect): the whole image.
+    // CEUS_PLA_BOX=1: boxed as before.
+    if (!g_game_is_la) return ENV("CEUS_PLA_BOX") && strcmp(ENV("CEUS_PLA_BOX"), "0") != 0;
     static bool last;
     static uint64_t interior_until;  // keep boxing briefly after leaving: the first (dark) frames still show stale sides
     bool in = level_is_interior();
@@ -308,7 +308,7 @@ bool widescreen_frame_boxed(uint64_t frame) {
     // (a blurred copy in the left bar, user 2026-10-09)
     extern int game_in_play(void);
     bool b = g_backdrop_frame == frame || in || frame < interior_until || !game_in_play();
-    if (b != last && ENV("LARECOMP_LOG_INDOOR")) LOG("[widescreen] boxed %d at frame %llu\n", b, (unsigned long long)frame);
+    if (b != last && ENV("CEUS_LOG_INDOOR")) LOG("[widescreen] boxed %d at frame %llu\n", b, (unsigned long long)frame);
     last = b;
     return b;
 }
@@ -318,7 +318,7 @@ bool widescreen_frame_boxed(uint64_t frame) {
 // dark past it), instead of the 16:9 box; past that, black. Single-screen rooms stay boxed (the 16:9 view doesn't
 // scroll there).
 // The current camera zone (the level's zone record: id, AABB min at +0x10, max at +0x20, camera params at +0x30)
-// is reached through [[sdk+0xcf9e38]+0x680] (found 2026-10-09 by pointer scans, LARECOMP_FIND_FLOATS_PATH);
+// is reached through [[sdk+0xcf9e38]+0x680] (found 2026-10-09 by pointer scans, CEUS_FIND_FLOATS_PATH);
 // the camera's view-projection comes from the scene UBO (vertex slot 5: view, projection, view-projection).
 static float g_vp[16];  // rows
 bool g_room_wide;  // the last presented frame showed a room wider than 16:9
@@ -384,7 +384,7 @@ enum { ROOM_KEEP, ROOM_BOX, ROOM_CROP, ROOM_FULL };
 static int room_crop(uint64_t frame, double shape, float *u0, float *u1) {
     float lo[3], hi[3];
     uint32_t id;
-    if (ENV("LARECOMP_NO_ROOM_WIDE")) return ROOM_BOX;
+    if (ENV("CEUS_NO_ROOM_WIDE")) return ROOM_BOX;
     if (g_vp_frame > frame || g_vp_frame + 4 < frame) return g_vp_frame + 30 < frame ? ROOM_BOX : ROOM_KEEP;  // (menus: no scene)
     if (!current_zone(lo, hi, &id)) return ROOM_FULL;
     const float *r0 = g_vp, *r3 = g_vp + 12;
@@ -423,14 +423,14 @@ static int room_crop(uint64_t frame, double shape, float *u0, float *u1) {
         float b0 = (float)((1.0 - 1.0 / shape) / 2), b1 = 1.0f - b0;
         *u0 = fminf(b0, fmaxf(0.0f, (ndc[0] + 1) / 2));
         *u1 = fmaxf(b1, fminf(1.0f, (ndc[1] + 1) / 2));
-        if (ENV("LARECOMP_LOG_ROOMCAM") && frame % 30 == 0)
+        if (ENV("CEUS_LOG_ROOMCAM") && frame % 30 == 0)
             LOG("[roomcam] f%llu zone %u x %.2f..%.2f, camera x %.2f, 16:9 camera range %.2f..%.2f -> shown x %.2f..%.2f "
                 "(u %.3f..%.3f)\n", (unsigned long long)frame, id, lo[0], hi[0], c[0], cmin, cmax, cmin - mid16,
                 cmax + mid16, *u0, *u1);
     }
     static uint32_t last_id = ~0u;
     static int last_r = -1;
-    if ((id != last_id || r != last_r) && ENV("LARECOMP_LOG_INDOOR"))
+    if ((id != last_id || r != last_r) && ENV("CEUS_LOG_INDOOR"))
         LOG("[widescreen] zone %u x %.1f..%.1f z %.1f..%.1f%s, camera x %.1f: %s at frame %llu\n", id, lo[0], hi[0], lo[2],
             hi[2], side ? " (side view)" : "", c[0], r == ROOM_CROP ? "crop" : r == ROOM_BOX ? "box" : "full (stale zone)",
             (unsigned long long)frame);
@@ -445,7 +445,7 @@ void widescreen_present_crop(uint64_t frame, double shape, float crop[4], double
     static float cu0, cu1;
     crop[0] = crop[1] = 0, crop[2] = crop[3] = 1;
     g_room_wide = false;
-    if (shape == 1.0 && ENV("LARECOMP_LOG_ROOMCAM")) {  // (LARECOMP_LOG_ROOMCAM: the camera and crop every 30 frames,
+    if (shape == 1.0 && ENV("CEUS_LOG_ROOMCAM")) {  // (CEUS_LOG_ROOMCAM: the camera and crop every 30 frames,
         float a, b;                                     // at 16:9 too, to check the scroll range against the game's)
         extern int game_in_play(void);
         if (game_in_play()) room_crop(frame, shape, &a, &b);

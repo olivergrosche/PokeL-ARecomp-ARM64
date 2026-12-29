@@ -12,7 +12,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / 'runtime/nvn/vulkan/exec.c').read_text()
 defer = source[source.index('static uint64_t overlap_defer('):source.index('\nuint64_t renderer_fence_seq(')]
-snap = source[source.index('#define SNAP_HALF'):source.index('// (debug) LARECOMP_LOG_BINDS=1:')]
+snap = source[source.index('#define SNAP_HALF'):source.index('// (debug) CEUS_LOG_BINDS=1:')]
 decide = source[source.index('#define VK_OVERLAP_DEFAULT'):source.index('static _Atomic uint64_t g_last_gpu_frame_ticks;')]
 assert 'VK_OVERLAP_DEFAULT 1' in decide, 'the default is on where the write watch is available (Beta 5)'
 assert 'static void snap_ring_import_tail(void);' in snap
@@ -79,9 +79,9 @@ int main(int argc, char **argv) {
     tracking = !strcmp(argv[1], "tracked");
     bool want = !strcmp(argv[2], "on");
     assert(overlap_on() == want && overlap_on() == want);  // (decided once)
-    printf("PASS: overlap %s, tracking %s, LARECOMP_GPU_OVERLAP=%s, LARECOMP_OVERLAP_WATCH=%s\n", want ? "on" : "off", tracking ? "yes" : "no",
-           getenv("LARECOMP_GPU_OVERLAP") ? getenv("LARECOMP_GPU_OVERLAP") : "(unset)",
-           getenv("LARECOMP_OVERLAP_WATCH") ? getenv("LARECOMP_OVERLAP_WATCH") : "(unset)");
+    printf("PASS: overlap %s, tracking %s, CEUS_GPU_OVERLAP=%s, CEUS_OVERLAP_WATCH=%s\n", want ? "on" : "off", tracking ? "yes" : "no",
+           getenv("CEUS_GPU_OVERLAP") ? getenv("CEUS_GPU_OVERLAP") : "(unset)",
+           getenv("CEUS_OVERLAP_WATCH") ? getenv("CEUS_OVERLAP_WATCH") : "(unset)");
 }
 '''
 
@@ -146,7 +146,7 @@ static uint64_t ring_lo(void) { return HEAP_BASE + snap_base; }
 static bool in_ring(uint64_t a) { return a >= ring_lo() && a < ring_lo() + SNAP_RING; }
 static bool in_half(uint64_t a, int h) { return a >= ring_lo() + h * SNAP_HALF && a < ring_lo() + (h + 1) * SNAP_HALF; }
 
-// The write watch (LARECOMP_OVERLAP_WATCH unset): compute-only ranges in place, copied once the OS's page write
+// The write watch (CEUS_OVERLAP_WATCH unset): compute-only ranges in place, copied once the OS's page write
 // tracking shows a CPU write on their pages; no page protection anywhere
 static void watch_tests(void) {
     assert(snap_on() && watch_on());
@@ -466,17 +466,17 @@ with tempfile.TemporaryDirectory(prefix='vulkan-overlap-') as temporary:
         subprocess.run(shlex.split(os.environ.get('CC', 'clang')) + ['-std=gnu11', '-O1', '-Wall', '-Wno-unused-function', '-Wno-unused-variable',
                         str(cfile), '-o', str(exe)], check=True)
         env = dict(os.environ)
-        env.pop('LARECOMP_OVERLAP_WATCH', None)
+        env.pop('CEUS_OVERLAP_WATCH', None)
         if name == 'decide':  # default on with tracking, off without (unless forced), =0 off
-            env.pop('LARECOMP_GPU_OVERLAP', None)
+            env.pop('CEUS_GPU_OVERLAP', None)
             subprocess.run([str(exe), 'tracked', 'on'], check=True, timeout=10, env=env)
             subprocess.run([str(exe), 'untracked', 'off'], check=True, timeout=10, env=env)
-            subprocess.run([str(exe), 'untracked', 'on'], check=True, timeout=10, env=dict(env, LARECOMP_GPU_OVERLAP='1'))
-            subprocess.run([str(exe), 'tracked', 'off'], check=True, timeout=10, env=dict(env, LARECOMP_GPU_OVERLAP='0'))
-            subprocess.run([str(exe), 'tracked', 'off'], check=True, timeout=10, env=dict(env, LARECOMP_OVERLAP_WATCH='0'))
+            subprocess.run([str(exe), 'untracked', 'on'], check=True, timeout=10, env=dict(env, CEUS_GPU_OVERLAP='1'))
+            subprocess.run([str(exe), 'tracked', 'off'], check=True, timeout=10, env=dict(env, CEUS_GPU_OVERLAP='0'))
+            subprocess.run([str(exe), 'tracked', 'off'], check=True, timeout=10, env=dict(env, CEUS_OVERLAP_WATCH='0'))
             continue
         if name == 'snap':  # the hash probe (watch off), the write watch, no tracking
-            subprocess.run([str(exe)], check=True, timeout=10, env=dict(env, LARECOMP_OVERLAP_WATCH='0'))
+            subprocess.run([str(exe)], check=True, timeout=10, env=dict(env, CEUS_OVERLAP_WATCH='0'))
             subprocess.run([str(exe), 'watch'], check=True, timeout=10, env=env)
             subprocess.run([str(exe), 'notrack'], check=True, timeout=10, env=env)
         else:

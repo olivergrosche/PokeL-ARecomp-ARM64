@@ -16,7 +16,7 @@ static uint64_t g_scene_frame = ~0ull;  // the scene composite was drawn (mirror
 
 // Could an image of sw x sh be the scene, composited into a w x h window image? The game's dynamic resolution rendered
 // busy scenes smaller (1536x864, 1280x720 into a 1920x1080 window image: the outdoors, D8; off now - tools/patches.py
-// GAME_DYNRES_SITE - but LARECOMP_GAME_DYNRES=1 brings it back), so any size from half the
+// GAME_DYNRES_SITE - but CEUS_GAME_DYNRES=1 brings it back), so any size from half the
 // window's width up, at its aspect ratio; the scratch draws into the window images sample a quarter of it or less.
 // (Requiring the window's own size left those frames unmirrored: the world flipped back and forth, issue #66.)
 bool mirror_scene_size(uint32_t sw, uint32_t sh, uint32_t w, uint32_t h) {
@@ -24,14 +24,14 @@ bool mirror_scene_size(uint32_t sw, uint32_t sh, uint32_t w, uint32_t h) {
     return sw * 2 >= w && sw <= w && sh <= h && (a > b ? a - b : b - a) * 100 <= (uint64_t)w * h;
 }
 
-// LARECOMP_LOG_SCENE=<n>: every n presented frames, log the size of the scene image the game composited into the window
+// CEUS_LOG_SCENE=<n>: every n presented frames, log the size of the scene image the game composited into the window
 // image (guest sizes, as the game allocated them: its main pass resolution) - checks the game's dynamic resolution.
 #include <stdlib.h>
 #include "../rt.h"
 void scene_size_log(bool composite, uint32_t sw, uint32_t sh, uint32_t w, uint32_t h) {
     static long every = -1;
     static uint64_t last = ~0ull;
-    if (every < 0) every = getenv("LARECOMP_LOG_SCENE") ? atol(getenv("LARECOMP_LOG_SCENE")) : 0;
+    if (every < 0) every = getenv("CEUS_LOG_SCENE") ? atol(getenv("CEUS_LOG_SCENE")) : 0;
     if (every <= 0 || !composite) return;
     uint64_t f = renderer_present_count();
     if (f / every == last) return;

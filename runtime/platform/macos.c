@@ -31,7 +31,7 @@ void rt_crash_explain(char *out, size_t n, const char *log_path);  // runtime/cr
 
 static mach_timebase_info_data_t tb;
 
-// Started as the app (Finder, Dock: no terminal): stdout / stderr go to lasrecomp.log in the data folder, with five
+// Started as the app (Finder, Dock: no terminal): stdout / stderr go to Ceus.log in the data folder, with five
 // backups (posix_log.h; as on Linux / Windows), and a fatal error is explained in an alert instead of the app
 // vanishing. Runs from a terminal or a test script (not the .app's executable) keep their own output.
 static char g_log_path[1024];
@@ -75,8 +75,8 @@ void plat_system_info(PlatSysInfo *si) {
     si->package = _NSGetExecutablePath(exe, &sz) == 0 && strstr(exe, ".app/Contents/MacOS/") ? ".app" : NULL;
 }
 
-void plat_init(void) {
-    log_to_file_in_app();
+void plat_init(bool headless) {
+    if (!headless) log_to_file_in_app();
     raise_open_file_limit();
 }
 
@@ -155,13 +155,13 @@ int plat_thread_realtime_check(uint64_t period_ns) {
 
 // Guest threads start at the default QoS, and on a Mac with efficiency cores (an M1 Air: 4 + 4) the scheduler may run
 // the game's frame-critical threads there - the main thread (priority 44) builds and submits every frame. Priorities
-// 44 and more urgent get user-interactive (performance cores first), the rest user-initiated. LARECOMP_THREAD_QOS=0:
+// 44 and more urgent get user-interactive (performance cores first), the rest user-initiated. CEUS_THREAD_QOS=0:
 // the default class as before.
 int plat_cpu_count(void) { return 0; }  // (no affinity masks here: the caller uses the machine's count)
 
 void plat_thread_guest(int prio) {
     static int on = -1;
-    if (on < 0) on = !getenv("LARECOMP_THREAD_QOS") || atoi(getenv("LARECOMP_THREAD_QOS")) != 0;
+    if (on < 0) on = !getenv("CEUS_THREAD_QOS") || atoi(getenv("CEUS_THREAD_QOS")) != 0;
     if (on) pthread_set_qos_class_self_np(prio <= 44 ? QOS_CLASS_USER_INTERACTIVE : QOS_CLASS_USER_INITIATED, 0);
 }
 
@@ -206,14 +206,14 @@ void plat_fatal_notice(void) {
     if (!g_log_path[0]) return;
     fflush(stderr);
     CFStringRef msg = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
-    CFUserNotificationDisplayAlert(0, kCFUserNotificationStopAlertLevel, NULL, NULL, NULL, CFSTR("LAS Recomp"), msg,
+    CFUserNotificationDisplayAlert(0, kCFUserNotificationStopAlertLevel, NULL, NULL, NULL, CFSTR("Ceus"), msg,
                                    CFSTR("OK"), NULL, NULL, NULL);
     if (msg) CFRelease(msg);
 }
 
 static void *notice_thread(void *text) {
     CFStringRef msg = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
-    CFUserNotificationDisplayAlert(0, kCFUserNotificationCautionAlertLevel, NULL, NULL, NULL, CFSTR("LAS Recomp"), msg,
+    CFUserNotificationDisplayAlert(0, kCFUserNotificationCautionAlertLevel, NULL, NULL, NULL, CFSTR("Ceus"), msg,
                                    CFSTR("OK"), NULL, NULL, NULL);
     if (msg) CFRelease(msg);
     free(text);

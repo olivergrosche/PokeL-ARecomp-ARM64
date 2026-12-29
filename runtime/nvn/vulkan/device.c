@@ -55,7 +55,7 @@ static int import_heap_room(const ImportHeap *h, uint32_t n, uint64_t *room) {
 #define IMPORT_PROBE_BELOW (2 * HEAP_MAX)
 
 // Whether one import of the whole heap fits its system memory heap (import_heap_room), from the physical device;
-// *probe: it fits, but not by much (IMPORT_PROBE_BELOW), or LARECOMP_VK_SIM_HEAP_OOM=1 (the probe then fails).
+// *probe: it fits, but not by much (IMPORT_PROBE_BELOW), or CEUS_VK_SIM_HEAP_OOM=1 (the probe then fails).
 static bool whole_import_fits(bool budget_ext, bool *probe) {
     VkPhysicalDeviceMemoryBudgetPropertiesEXT bp = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
     VkPhysicalDeviceMemoryProperties2 mp2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2,
@@ -72,7 +72,7 @@ static bool whole_import_fits(bool budget_ext, bool *probe) {
         if (mp->memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) h[mp->memoryTypes[i].heapIndex].host_visible = true;
     uint64_t room = 0;
     int heap = import_heap_room(h, mp->memoryHeapCount, &room);
-    const char *sim = getenv("LARECOMP_VK_SIM_HEAP_OOM");
+    const char *sim = getenv("CEUS_VK_SIM_HEAP_OOM");
     if (heap < 0 || room >= HEAP_MAX + IMPORT_MARGIN) {
         *probe = (heap >= 0 && room < IMPORT_PROBE_BELOW) || (sim && atoi(sim));
         return true;
@@ -88,19 +88,19 @@ static bool whole_import_fits(bool budget_ext, bool *probe) {
 // span the heap (maxStorageBufferRange < HEAP_MAX: Intel, 1 GB); where the system memory heap or its budget can't hold
 // one import of the whole heap (whole_import_fits: 8 GB laptops, issue #205); and on RADV when the dma-buf heap
 // (exec.c guest_heap_dmabuf) has no cached host-visible memory type that holds it - the same test, which needs only
-// the physical device - or LARECOMP_VK_GMEM_LAZY=1 (=0: never; a GPU with a short range then gets windows of one
+// the physical device - or CEUS_VK_GMEM_LAZY=1 (=0: never; a GPU with a short range then gets windows of one
 // import, exec.c gmem_chunk_shift). Decided before the device exists because the lazy import needs buffer device
 // addresses, and on RADV enabling them puts every allocation on the driver's global BO list (amdgpu checks all of
 // them each submission): a device that imports the heap another way shouldn't pay for that.
 // *probe: one import is to be tried first (whole_import_fits), lazy chunks if it runs out of memory.
 static bool lazy_heap_predicted(bool budget_ext, bool *probe) {
     *probe = false;
-    const char *e = getenv("LARECOMP_VK_GMEM_LAZY");
+    const char *e = getenv("CEUS_VK_GMEM_LAZY");
     if (e) return atoi(e) != 0;
-    if (getenv("LARECOMP_VK_NO_GMEM")) return false;
+    if (getenv("CEUS_VK_NO_GMEM")) return false;
     // Pokémon Z-A has no heap: its window is one import (exec.c gmem_chunk_decide), and this prediction - sized on
     // Link's Awakening's heap - only turned the lazy machinery on beside it: on a Steam Deck (heap 0 holds 2892 MB) the
-    // player, statues, trees and banner text went undrawn, complete with LARECOMP_VK_GMEM_LAZY=0 (#50). (Asked of the
+    // player, statues, trees and banner text went undrawn, complete with CEUS_VK_GMEM_LAZY=0 (#50). (Asked of the
     // data root's files: the boot comes after the device)
     extern bool game_files_are_la(const char *game_dir);
     if (!game_files_are_la("extracted")) return false;
@@ -116,7 +116,7 @@ static bool lazy_heap_predicted(bool budget_ext, bool *probe) {
     if (!strstr(g_vk.props.deviceName, "RADV")) return false;
     *probe = false;  // (RADV: as before - the dma-buf heap or lazy chunks, no probe)
 #ifdef __linux__
-    const char *d = getenv("LARECOMP_VK_HEAP_DMABUF");
+    const char *d = getenv("CEUS_VK_HEAP_DMABUF");
     if ((d ? atoi(d) != 0 : true) && (g_vk.dmabuf || g_vk.map_placed)) {
         VkPhysicalDeviceMemoryProperties mp;
         vkGetPhysicalDeviceMemoryProperties(g_vk.phys, &mp);
@@ -136,7 +136,7 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBi
                                                const VkDebugUtilsMessengerCallbackDataEXT *d, void *user) {
     (void)type, (void)user;
     static atomic_uint n;
-    bool stop = sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT && getenv("LARECOMP_VK_VALIDATION_STOP");
+    bool stop = sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT && getenv("CEUS_VK_VALIDATION_STOP");
     if (sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT &&
         (stop || atomic_fetch_add_explicit(&n, 1, memory_order_relaxed) < 500)) LOG("[vk] %s\n", d->pMessage);
     if (stop) {
@@ -149,8 +149,8 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBi
 
 static bool ab_inst_ext, ab_on;  // (GPU address binding report: below, after g_fault_ext)
 static void ab_messenger_create(void);
-// LARECOMP_VK_VALIDATION=1: Khronos validation layer (MSYS2 package vulkan-validation-layers)
-// LARECOMP_VK_VALIDATION_STOP=1: require that layer and its callback, and exit nonzero on the first error.
+// CEUS_VK_VALIDATION=1: Khronos validation layer (MSYS2 package vulkan-validation-layers)
+// CEUS_VK_VALIDATION_STOP=1: require that layer and its callback, and exit nonzero on the first error.
 static bool validating;  // the validation layer is on (validation_exit)
 static void create_instance(void) {
     Uint32 n_sdl = 0;
@@ -158,9 +158,9 @@ static void create_instance(void) {
     const char *ext[20];
     uint32_t n_ext = 0;
     for (Uint32 i = 0; i < n_sdl && n_ext < 14; i++) ext[n_ext++] = sdl_ext[i];
-    bool strict = getenv("LARECOMP_VK_VALIDATION_STOP") != NULL;
-    bool validate = strict || getenv("LARECOMP_VK_VALIDATION") != NULL;
-    bool want_ab = !ENV("LARECOMP_VK_ADDR_REPORT") || atoi(ENV("LARECOMP_VK_ADDR_REPORT")) != 0;
+    bool strict = getenv("CEUS_VK_VALIDATION_STOP") != NULL;
+    bool validate = strict || getenv("CEUS_VK_VALIDATION") != NULL;
+    bool want_ab = !ENV("CEUS_VK_ADDR_REPORT") || atoi(ENV("CEUS_VK_ADDR_REPORT")) != 0;
     {   // the window's HDR colour spaces (HDR10, scRGB) for F1 > Video > HDR (create_swapchain), where the loader has them;
         // debug utils for the GPU address binding report (ab_*)
         uint32_t na = 0;
@@ -176,8 +176,8 @@ static void create_instance(void) {
     if (ab_inst_ext && !validate) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
     if (validate) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;  // (last: dropped below when the layer is missing)
     const char *layers[] = {"VK_LAYER_KHRONOS_validation"};
-    VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "LARecomp",
-                             .pEngineName = "LARecomp", .apiVersion = VK_API_VERSION_1_3};
+    VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "Ceus",
+                             .pEngineName = "Ceus", .apiVersion = VK_API_VERSION_1_3};
     VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
                                .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext,
                                .enabledLayerCount = validate ? 1 : 0, .ppEnabledLayerNames = layers};
@@ -196,7 +196,7 @@ static void create_instance(void) {
         ab_inst_ext = false;  // (debug utils went with the layer)
     }
     validating = validate;
-    if (r != VK_SUCCESS) FATAL("vkCreateInstance: %d (is a Vulkan 1.3 driver installed?)\n", r);
+    if (r != VK_SUCCESS) FATAL("vkCreateInstance: %d (is a Vulkan 1.2+ driver installed? Update the graphics driver)\n", r);
     if (validate && want_ab) ab_inst_ext = true;
     ab_messenger_create();
     if (validate) {
@@ -223,7 +223,7 @@ static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name) {
     return false;
 }
 
-// Discrete GPU first, Vulkan 1.3 before 1.2 (LARECOMP_GPU=<index> picks one); needs Vulkan 1.2 and a queue that can
+// Discrete GPU first, Vulkan 1.3 before 1.2 (CEUS_GPU=<index> picks one); needs Vulkan 1.2 and a queue that can
 // present. A Vulkan 1.2 GPU does without the 1.3 features (compat.c).
 static void pick_device(void) {
     uint32_t n = 0;
@@ -231,7 +231,7 @@ static void pick_device(void) {
     if (!n) FATAL("no Vulkan device\n");
     VkPhysicalDevice *pd = calloc(n, sizeof *pd);
     vkEnumeratePhysicalDevices(g_vk.inst, &n, pd);
-    int want = ENV("LARECOMP_GPU") ? atoi(ENV("LARECOMP_GPU")) : -1, best = -1, best_score = -1;
+    int want = ENV("CEUS_GPU") ? atoi(ENV("CEUS_GPU")) : -1, best = -1, best_score = -1;
     for (uint32_t i = 0; i < n; i++) {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(pd[i], &p);
@@ -248,7 +248,7 @@ static void pick_device(void) {
     free(pd);
     vkGetPhysicalDeviceProperties(g_vk.phys, &g_vk.props);
     g_gpu_vendor = g_vk.props.vendorID;  // (settings.c gpu_feature_on: the Compatibility features' Auto)
-    g_vkc.api = g_vk.props.apiVersion >= VK_API_VERSION_1_3 && !ENV("LARECOMP_VK_COMPAT") ? VK_API_VERSION_1_3 : VK_API_VERSION_1_2;
+    g_vkc.api = g_vk.props.apiVersion >= VK_API_VERSION_1_3 && !ENV("CEUS_VK_COMPAT") ? VK_API_VERSION_1_3 : VK_API_VERSION_1_2;
     uint32_t nq = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nq, NULL);
     VkQueueFamilyProperties *qp = calloc(nq, sizeof *qp);
@@ -304,13 +304,13 @@ static void pick_device(void) {
     }
     // On by default on integrated GPUs only: lean usage and the SMAA stencil measured faster on an Intel UHD 770 and
     // slightly slower on an RTX 3080 Ti; skipping the per-frame target clears saved 3.7 ms on the UHD 770 (2x) with
-    // identical images. LARECOMP_VK_LEAN_USAGE / LARECOMP_VK_SMAA_STENCIL / LARECOMP_NO_FRAME_CLEAR =0 / =1 override.
+    // identical images. CEUS_VK_LEAN_USAGE / CEUS_VK_SMAA_STENCIL / CEUS_NO_FRAME_CLEAR =0 / =1 override.
     bool igpu = g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-    const char *e = getenv("LARECOMP_VK_LEAN_USAGE");
+    const char *e = getenv("CEUS_VK_LEAN_USAGE");
     g_vk.lean_usage = e && *e ? atoi(e) != 0 : igpu;
-    e = getenv("LARECOMP_VK_SMAA_STENCIL");
+    e = getenv("CEUS_VK_SMAA_STENCIL");
     g_vk.smaa_stencil = e && *e ? atoi(e) != 0 : igpu;
-    e = getenv("LARECOMP_NO_FRAME_CLEAR");
+    e = getenv("CEUS_NO_FRAME_CLEAR");
     g_vk.no_frame_clear = e && *e ? atoi(e) != 0 : igpu;
     LOG("[vk] lean usage %s, SMAA stencil %s, per-frame target clears %s (%s GPU)\n", g_vk.lean_usage ? "on" : "off",
         g_vk.smaa_stencil ? "on" : "off", g_vk.no_frame_clear ? "off" : "on", igpu ? "integrated" : "not an integrated");
@@ -324,7 +324,7 @@ static bool g_fault_ext;
 // and unbinds; at a device fault (vk_device_fault_report) the faulting address is matched against them: the object
 // holding it, or the nearest ones on each side, and any freed object that held it (a use after free). The first
 // AB_KEEP events stay (the guest window import and other long-lived buffers are made at boot), later ones go to a
-// ring. LARECOMP_VK_ADDR_REPORT=0: off.
+// ring. CEUS_VK_ADDR_REPORT=0: off.
 typedef struct { uint64_t base, size, handle; uint32_t objtype, seq; uint8_t unbind, internal; } AbEvent;
 #define AB_KEEP 8192
 #define AB_RING (1u << 17)
@@ -408,7 +408,7 @@ static void ab_describe(const char *what, uint32_t i, bool freed, uint64_t addr)
         e->internal ? ", driver-internal" : "", freed ? ", FREED since" : "");
 }
 
-// The guest window's import (exec.c gmem_import, with LARECOMP_VK_GMEM_ADDR): its device address range and the guest
+// The guest window's import (exec.c gmem_import, with CEUS_VK_GMEM_ADDR): its device address range and the guest
 // address it starts at. A fault inside it is named as the guest page, with that page's state on the host now: the
 // address binding report doesn't list imported host memory, so these faults read as "no object ever held that page".
 uint64_t g_gmem_va, g_gmem_guest, g_gmem_va_size;
@@ -429,7 +429,7 @@ static void gmem_fault_explain(uint64_t va) {
 // At a device fault: what held the faulting page [addr, addr + precision), and the live objects nearest to it
 static void ab_explain(uint64_t addr, uint64_t prec) {
     if (!ab_on) { LOG("[vk]   address owner: unknown (%s)\n", ab_inst_ext ? "the driver has no address binding report" :
-                                                                  "no debug utils, or LARECOMP_VK_ADDR_REPORT=0"); return; }
+                                                                  "no debug utils, or CEUS_VK_ADDR_REPORT=0"); return; }
     while (atomic_flag_test_and_set_explicit(&ab_lock, memory_order_acquire)) {}
     uint32_t n = ab_count();
     uint8_t *freed = ab_freed_flags(n);
@@ -488,6 +488,113 @@ uint32_t vk_checkpoints(uint64_t *mark, uint32_t *stage, uint32_t max) {
     return n;
 }
 // After VK_ERROR_DEVICE_LOST: what the driver says faulted (VK_EXT_device_fault), into the log.
+// The GPU met an invalid instruction ("ip invalid", #93: the same move on one PC, every time, with or without mods): the
+// code it runs comes from the driver, not from us - GLSL can't express one. Two things can give it, and neither needs the
+// player: code kept in the pipeline cache, which goes now (and isn't saved over: the next start builds it again), and
+// then, if it happens again with a new cache on the same driver, the driver's optimizer: cache/gpu_bad_code counts them
+// per driver, and from the second on pipelines are built without optimization (g_vk_no_opt) until the driver changes.
+// CEUS_VK_BAD_CODE_FIX=0: off. CEUS_TEST_BAD_CODE=<frame>: this path at that frame, then a stop.
+#define BAD_CODE_FILE "cache/gpu_bad_code"
+#define PCACHE_FILE "cache/vk_pipelines.bin"
+#define PCACHE_TAG "cache/vk_pipelines.bin.tag"
+#define PCACHE_MAX (512ull << 20)
+bool g_vk_no_opt;
+static bool pcache_off;
+static int bad_code_count(void) {  // this driver's
+    unsigned drv = 0;
+    int n = 0;
+    FILE *f = fopen(BAD_CODE_FILE, "r");
+    if (f) {
+        if (fscanf(f, "%u %d", &drv, &n) != 2) n = 0;
+        fclose(f);
+    }
+    return drv == g_vk.props.driverVersion ? n : 0;
+}
+void vk_bad_code_note(void) {
+    static bool done;
+    const char *e = getenv("CEUS_VK_BAD_CODE_FIX");
+    if (done || (e && !atoi(e))) return;
+    done = true;
+    pcache_off = true;
+    remove(PCACHE_FILE);
+    remove(PCACHE_TAG);
+    int n = bad_code_count() + 1;
+    FILE *f = fopen(BAD_CODE_FILE, "w");
+    if (f) { fprintf(f, "%u %d\n", g_vk.props.driverVersion, n); fclose(f); }
+    rt_gpu_bad_code = n;
+    LOG("[vk] the GPU met an invalid instruction (%d on this driver): pipeline cache deleted%s\n", n,
+        n >= 2 ? ", the next start builds pipelines without optimization" : "");
+}
+
+// The driver's shader compiler itself can crash on one pipeline (#93, RTX 5060 Ti, 621.01: always nvgpucomp64.dll+3ec30c0, in
+// vkCreateGraphicsPipelines, on one particle's shaders; the same crash with VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT, so
+// that's no way round it). Its two shaders go in cache/gpu_bad_shaders, by driver, and that pipeline is never given to the driver
+// again: its draws are skipped, as for any pipeline that failed to build. On a worker the game goes on at once
+// (vk_compile_crash_recover). Graphics pipelines only (t_build_*: this thread's build).
+#define BAD_SHADERS_FILE "cache/gpu_bad_shaders"
+#define BAD_SHADERS_MAX 256
+__thread uint64_t t_build_vs, t_build_fs;
+static struct { uint64_t vs, fs; } bad_sh[BAD_SHADERS_MAX];
+static _Atomic int nbad_sh;
+static pthread_mutex_t bad_sh_lock = PTHREAD_MUTEX_INITIALIZER;
+static void bad_shaders_load(void) {
+    FILE *f = fopen(BAD_SHADERS_FILE, "r");
+    if (!f) return;
+    unsigned drv;
+    unsigned long long v, s;
+    int n = 0;
+    while (n < BAD_SHADERS_MAX && fscanf(f, "%u %llx %llx", &drv, &v, &s) == 3)
+        if (drv == g_vk.props.driverVersion) bad_sh[n].vs = v, bad_sh[n++].fs = s;
+    fclose(f);
+    nbad_sh = n;
+    if (n) LOG("[vk] %d pipeline(s) skipped: this driver's compiler crashes on them\n", n);
+}
+bool vk_shader_bad(uint64_t vs, uint64_t fs) {
+    int n = atomic_load(&nbad_sh);
+    for (int i = 0; i < n; i++) if (bad_sh[i].vs == vs && bad_sh[i].fs == fs) return true;
+    return false;
+}
+// (crash_explain.c / vk_compile_crash_recover, on the crashing thread, for a crash in the driver's code) Listed at once: the
+// pipeline's other variants, queued behind it, must not crash too.
+void vk_compile_crash_note(void) {
+    if (!t_build_vs && !t_build_fs) return;
+    LOG("[vk] the driver's compiler crashed on pipeline vs %016llx fs %016llx: skipped from now on\n",
+        (unsigned long long)t_build_vs, (unsigned long long)t_build_fs);
+    rt_gpu_bad_code = -1;
+    pthread_mutex_lock(&bad_sh_lock);
+    if (!vk_shader_bad(t_build_vs, t_build_fs)) {
+        int n = atomic_load(&nbad_sh);
+        if (n < BAD_SHADERS_MAX) bad_sh[n].vs = t_build_vs, bad_sh[n].fs = t_build_fs, atomic_store(&nbad_sh, n + 1);
+        FILE *f = fopen(BAD_SHADERS_FILE, "a");
+        if (f) { fprintf(f, "%u %llx %llx\n", g_vk.props.driverVersion, (unsigned long long)t_build_vs, (unsigned long long)t_build_fs); fclose(f); }
+    }
+    pthread_mutex_unlock(&bad_sh_lock);
+}
+// The game needn't stop for it: a crash on a build worker leaves that thread where it is, for good, and the game goes on without
+// that one pipeline. Only the compiling thread is lost (#93's first crash left it in the crash dialog: 66 more first-use shaders,
+// 8500 more frames and the pipeline cache saved at exit, so the driver holds nothing others wait for). No return if it
+// did that; false: this thread isn't a worker, or isn't building (the crash dialog, and the list works from the next start).
+bool vk_compile_abandon(void);
+bool vk_compile_crash_recover(uint64_t pc, const char *what, uint64_t fa) {
+    if (!t_build_vs && !t_build_fs) return false;
+    extern bool rt_compile_crash_at(uint64_t pc);  // (crash_explain.c: in the driver)
+    if (!rt_compile_crash_at(pc)) return false;
+    extern const char *plat_symbol(uint64_t pc, uint64_t *offset);
+    uint64_t off = 0;
+    const char *m = plat_symbol(pc, &off);
+    int was = rt_gpu_bad_code;
+    vk_compile_crash_note();
+    if (!vk_compile_abandon()) {  // (not a build thread: the crash report follows, the pipeline listed for the next start)
+        LOG("[vk] %s accessing %#llx at %s+%llx, not on a build thread: the game can't go on\n", what,
+            (unsigned long long)fa, m ? m : "?", (unsigned long long)off);
+        return false;
+    }
+    rt_gpu_bad_code = was;  // (no dialog comes: a later, unrelated crash mustn't read as this one)
+    LOG("[vk] %s accessing %#llx at %s+%llx, on a build thread: the game goes on\n", what, (unsigned long long)fa,
+        m ? m : "?", (unsigned long long)off);
+    return true;
+}
+
 void vk_device_fault_report(void) {
     static int once;
     if (once++ || !g_fault_ext) return;
@@ -508,6 +615,7 @@ void vk_device_fault_report(void) {
     {
         LOG("[vk]   address %s %#llx (precision %#llx)\n", addr[i].addressType < 7 ? kind[addr[i].addressType] : "?",
             (unsigned long long)addr[i].reportedAddress, (unsigned long long)addr[i].addressPrecision);
+        if (addr[i].addressType == VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_INVALID_EXT) vk_bad_code_note();
         gmem_fault_explain(addr[i].reportedAddress);
         if (addr[i].addressType >= VK_DEVICE_FAULT_ADDRESS_TYPE_READ_INVALID_EXT &&
             addr[i].addressType <= VK_DEVICE_FAULT_ADDRESS_TYPE_EXECUTE_INVALID_EXT)
@@ -517,16 +625,16 @@ void vk_device_fault_report(void) {
         LOG("[vk]   vendor: %s (code %#llx data %#llx)\n", vend[i].description, (unsigned long long)vend[i].vendorFaultCode,
             (unsigned long long)vend[i].vendorFaultData);
     // the switches the AMD faults have been bisected with (#22, #39, #54): the next report names its own state
-    // (as they ran: F1 > Compatibility, the LARECOMP_* variables and the per-GPU defaults all applied)
+    // (as they ran: F1 > Compatibility, the CEUS_* variables and the per-GPU defaults all applied)
     extern bool vk_overlap_state(void), vk_xfb_mirror_state(void), maxwell_flat_state(void);
-    const char *rt = getenv("LARECOMP_RENDER_THREAD");
+    const char *rt = getenv("CEUS_RENDER_THREAD");
     LOG("[vk]   state: straight-line shaders %s, xfb mirror %s, render thread %s, dynamic vertex input %s, GPU overlap %s"
         " (F1 > Rendering > Compatibility)\n", maxwell_flat_state() ? "on" : "off", vk_xfb_mirror_state() ? "on" : "off",
         rt ? rt : "on (default)", g_vk.vids ? "on" : "off", vk_overlap_state() ? "on" : "off");
 }
 
 // Each memory heap: its size, the driver's budget for this process (smaller when other programs hold that memory),
-// this process's use and the part LAS Recomp allocated through VMA. Logged at start and when an allocation fails
+// this process's use and the part Ceus allocated through VMA. Logged at start and when an allocation fails
 // (issue #45: out of device memory on a 6 GB GTX 1060 - our own use, or other programs'?).
 void vk_log_memory(const char *why) {
     if (!g_vk.vma) return;
@@ -548,8 +656,6 @@ void vk_log_memory(const char *why) {
 }
 
 // ---- pipeline cache file
-#define PCACHE_FILE "cache/vk_pipelines.bin"
-#define PCACHE_TAG "cache/vk_pipelines.bin.tag"
 static size_t pcache_saved;  // bytes of the last save (or load)
 void vk_pipeline_cache_save(void);
 
@@ -602,9 +708,9 @@ static const struct { VkStructureType t; size_t size; const char *name; } k_feat
 #undef FS
 };
 
-// LARECOMP_VK_FEATURE_CHECK=0: off (the chain as asked, as before)
+// CEUS_VK_FEATURE_CHECK=0: off (the chain as asked, as before)
 static void vk_mask_features(VkPhysicalDevice phys, VkPhysicalDeviceFeatures2 *f) {
-    const char *e = getenv("LARECOMP_VK_FEATURE_CHECK");
+    const char *e = getenv("CEUS_VK_FEATURE_CHECK");
     if (e && *e && !atoi(e)) return;
     enum { MAXS = 32 };
     VkBaseOutStructure *req[MAXS], *got[MAXS];
@@ -637,7 +743,7 @@ static void vk_mask_features(VkPhysicalDevice phys, VkPhysicalDeviceFeatures2 *f
             }
         free(got[j]);
     }
-    if (dropped) LOG("[vk] feature check: %d feature(s) the driver lacks turned off (LARECOMP_VK_FEATURE_CHECK=0: as asked)\n", dropped);
+    if (dropped) LOG("[vk] feature check: %d feature(s) the driver lacks turned off (CEUS_VK_FEATURE_CHECK=0: as asked)\n", dropped);
 }
 
 static void create_device(void) {
@@ -647,9 +753,9 @@ static void create_device(void) {
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep);
     const char *ext[32];
     uint32_t n_ext = 0;
-    // Vulkan 1.2: the 1.3 features the driver has as extensions. LARECOMP_VK_COMPAT=1 takes none of them (the compat.c
+    // Vulkan 1.2: the 1.3 features the driver has as extensions. CEUS_VK_COMPAT=1 takes none of them (the compat.c
     // ways), =<names> only leaves out those: rendering, sync, eds, eds2 (e.g. =sync)
-    const char *cm = ENV("LARECOMP_VK_COMPAT");
+    const char *cm = ENV("CEUS_VK_COMPAT");
 #define VK_OFF(name) (cm && (!strcmp(cm, "1") || strstr(cm, name)))
     bool v13 = g_vkc.api >= VK_API_VERSION_1_3;
     bool x_dr = !v13 && !VK_OFF("rendering") && has_ext(ep, ne, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
@@ -668,7 +774,7 @@ static void create_device(void) {
     if (g_vk.divisor) ext[n_ext++] = VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME;
     g_vk.host_import = has_ext(ep, ne, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);  // guest heap as a GPU buffer (exec.c)
     if (g_vk.host_import) ext[n_ext++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
-    if (!g_vk.host_import || ENV("LARECOMP_VK_LIST_EXT")) {  // (without the import shader global memory reads zero:
+    if (!g_vk.host_import || ENV("CEUS_VK_LIST_EXT")) {  // (without the import shader global memory reads zero:
         // characters skinned through it and text vanish - Turnip under Wine, GameHub. Say what the driver has.)
         char all[8192];
         size_t at = 0;
@@ -689,9 +795,9 @@ static void create_device(void) {
         if (ab_on) ext[n_ext++] = VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME;
     }
     LOG("[vk] GPU address binding report: %s\n", ab_on ? "on (a device fault names the object at its address)"
-        : !ab_inst_ext ? "off (no debug utils, or LARECOMP_VK_ADDR_REPORT=0)" : "not offered by this driver");
-    // (LARECOMP_VK_DEVLOST_TRACE: the last draw / dispatch reached, from the driver)
-    g_ckpt = ENV("LARECOMP_VK_DEVLOST_TRACE") && has_ext(ep, ne, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+        : !ab_inst_ext ? "off (no debug utils, or CEUS_VK_ADDR_REPORT=0)" : "not offered by this driver");
+    // (CEUS_VK_DEVLOST_TRACE: the last draw / dispatch reached, from the driver)
+    g_ckpt = ENV("CEUS_VK_DEVLOST_TRACE") && has_ext(ep, ne, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
     if (g_ckpt) ext[n_ext++] = VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME;
     bool budget = has_ext(ep, ne, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);  // (real per-heap budgets: vk_log_memory)
     if (budget) ext[n_ext++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
@@ -722,10 +828,19 @@ static void create_device(void) {
     // the device on an invalid read in a battle, where NVIDIA reads on). Off on AMD by default since: on driver
     // 26.10.1 the same card loses the device with it, entering the world ("read invalid 0xbeefdeadc000", #39, #54 -
     // isolated: alone of the features tried, it crashed when turned back on) and v0.1.9 in a battle. F1 >
-    // Compatibility; LARECOMP_VK_ROBUST2=0/1.
-    bool x_rb2 = gpu_feature_on(GPU_ROBUST2, "LARECOMP_VK_ROBUST2") && has_ext(ep, ne, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
-    // Whether the window really shows the frames presented (present_watch). LARECOMP_NO_PRESENT_WATCH=1: not checked
-    bool x_pw = !ENV("LARECOMP_NO_PRESENT_WATCH") && has_ext(ep, ne, VK_KHR_PRESENT_ID_EXTENSION_NAME) &&
+    // Compatibility; CEUS_VK_ROBUST2=0/1.
+    // The extension under either name: VK_KHR_robustness2 is its promotion (same feature structure and values), and a
+    // driver may list only that one - with Mesa 26.3's RADV CEUS_VK_ROBUST2=1 still logged "no" (issue #37).
+    // rb2_why: what the log line says when it stays off.
+    bool rb2_want = gpu_feature_on(GPU_ROBUST2, "CEUS_VK_ROBUST2");
+    const char *rb2_name = has_ext(ep, ne, "VK_KHR_robustness2") ? "VK_KHR_robustness2"
+                         : has_ext(ep, ne, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) ? VK_EXT_ROBUSTNESS_2_EXTENSION_NAME : NULL;
+    bool x_rb2 = rb2_want && rb2_name;
+    const char *rb2_why = !rb2_want ? "off (this GPU's default, F1 > Compatibility or CEUS_VK_ROBUST2=1: on)"
+                        : !rb2_name ? "not offered by this driver (no VK_KHR_robustness2 / VK_EXT_robustness2)"
+                                    : "the driver lacks robustBufferAccess / robustBufferAccess2 / robustImageAccess2";
+    // Whether the window really shows the frames presented (present_watch). CEUS_NO_PRESENT_WATCH=1: not checked
+    bool x_pw = !ENV("CEUS_NO_PRESENT_WATCH") && has_ext(ep, ne, VK_KHR_PRESENT_ID_EXTENSION_NAME) &&
                 has_ext(ep, ne, VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
     free(ep);
 
@@ -756,7 +871,7 @@ static void create_device(void) {
 #endif
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
     x_rb2 = x_rb2 && have.features.robustBufferAccess && have_rb2.robustBufferAccess2 && have_rb2.robustImageAccess2;
-    if (x_rb2) ext[n_ext++] = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
+    if (x_rb2) ext[n_ext++] = rb2_name;
     x_pw = x_pw && have_pid.presentId && have_pw.presentWait;
     if (x_pw) ext[n_ext++] = VK_KHR_PRESENT_ID_EXTENSION_NAME, ext[n_ext++] = VK_KHR_PRESENT_WAIT_EXTENSION_NAME;
     if (!have12.shaderOutputLayer) LOG("[vk] warning: no shaderOutputLayer (vertex shaders choosing the render target layer)\n");
@@ -793,11 +908,11 @@ static void create_device(void) {
             drv.driverName, drv.driverInfo, gpl, vids_ext ? (have_vids.vertexInputDynamicState ? "yes" : "no") : "no extension",
             eds3);
     }
-    {   // dynamic vertex input (exec.c): fewer pipelines; LARECOMP_VK_DYN_VERTEX=0 keeps the layout in each pipeline
-        const char *e = getenv("LARECOMP_VK_DYN_VERTEX");
+    {   // dynamic vertex input (exec.c): fewer pipelines; CEUS_VK_DYN_VERTEX=0 keeps the layout in each pipeline
+        const char *e = getenv("CEUS_VK_DYN_VERTEX");
         bool off = e && *e && !atoi(e);
         // Intel's frozen Windows driver for its older integrated GPUs (UHD 630, Ice Lake...: Vulkan 1.3.215 and older)
-        // draws nothing with it - a black picture (#8, #357); LARECOMP_VK_DYN_VERTEX=1 still turns it on there
+        // draws nothing with it - a black picture (#8, #357); CEUS_VK_DYN_VERTEX=1 still turns it on there
         bool intel_legacy = false;
 #ifdef _WIN32
         intel_legacy = g_vk.props.vendorID == 0x8086 && g_vk.props.apiVersion <= VK_MAKE_API_VERSION(0, 1, 3, 215);
@@ -805,7 +920,7 @@ static void create_device(void) {
         if (intel_legacy && !(e && *e)) off = true;
         // AMD GPUs (RX 7600, RX 9070 XT on 26.10.1) lose the device on v0.1.10 at the first frames in the world, "read
         // invalid 0xbeefdeadc000" (#39, #54), where v0.1.9 - no dynamic vertex input yet - played. Off there by default,
-        // as the GPU overlap (exec.c overlap_on); LARECOMP_VK_DYN_VERTEX=1 turns it on
+        // as the GPU overlap (exec.c overlap_on); CEUS_VK_DYN_VERTEX=1 turns it on
         bool amd = g_vk.props.vendorID == 0x1002;
         if (amd && !(e && *e)) off = true;
         int cs = g_settings.gpu_compat[GPU_DYN_VERTEX];  // (F1 > Compatibility: Auto keeps the rules above)
@@ -815,13 +930,13 @@ static void create_device(void) {
         else LOG("[vk] vertex input: in each pipeline (%s)\n",
                  !(e && *e) && cs == GPU_OFF ? "F1 > Compatibility" :
                  intel_legacy && !(e && *e) ? "Intel's older Windows driver: drew nothing with it" :
-                 amd && !(e && *e) ? "off on AMD GPUs, #39; F1 > Compatibility or LARECOMP_VK_DYN_VERTEX=1: on" :
-                 off ? "LARECOMP_VK_DYN_VERTEX=0" :
+                 amd && !(e && *e) ? "off on AMD GPUs, #39; F1 > Compatibility or CEUS_VK_DYN_VERTEX=1: on" :
+                 off ? "CEUS_VK_DYN_VERTEX=0" :
                  !vids_ext ? "no VK_EXT_vertex_input_dynamic_state" : "vertexInputDynamicState not supported");
     }
 #ifdef VK_EXT_graphics_pipeline_library
-    {   // LARECOMP_VK_GPL_PROBE=1: library builds timed after shader preparation (exec.c gpl_probe); nothing else uses it
-        const char *e = getenv("LARECOMP_VK_GPL_PROBE");
+    {   // CEUS_VK_GPL_PROBE=1: library builds timed after shader preparation (exec.c gpl_probe); nothing else uses it
+        const char *e = getenv("CEUS_VK_GPL_PROBE");
         if (e && atoi(e)) {
             g_vk.gpl_probe = gpl_ext && have_gpl.graphicsPipelineLibrary;
             if (g_vk.gpl_probe) {
@@ -831,7 +946,7 @@ static void create_device(void) {
         }
     }
 #else
-    if (getenv("LARECOMP_VK_GPL_PROBE") && atoi(getenv("LARECOMP_VK_GPL_PROBE"))) LOG("[gpl] probe: this build's Vulkan headers have no graphics pipeline library; skipped\n");
+    if (getenv("CEUS_VK_GPL_PROBE") && atoi(getenv("CEUS_VK_GPL_PROBE"))) LOG("[gpl] probe: this build's Vulkan headers have no graphics pipeline library; skipped\n");
 #endif
 #if defined(__linux__) && defined(VK_EXT_map_memory_placed)
     have12.pNext = NULL;
@@ -848,8 +963,8 @@ static void create_device(void) {
     g_vk.bda = (g_vk.lazy_heap || g_vk.heap_probe) && have12.bufferDeviceAddress;
     // (#39 #72: AMD's page faults land where no object the address binding report knows of lies - most likely inside
     // the guest window's import, which that report doesn't list. Its device address, logged at the import, settles
-    // that; on by default on AMD, LARECOMP_VK_GMEM_ADDR=0 off / =1 on any GPU)
-    const char *ga = getenv("LARECOMP_VK_GMEM_ADDR");
+    // that; on by default on AMD, CEUS_VK_GMEM_ADDR=0 off / =1 on any GPU)
+    const char *ga = getenv("CEUS_VK_GMEM_ADDR");
     g_vk.gmem_addr = (ga ? atoi(ga) != 0 : g_vk.props.vendorID == 0x1002) && have12.bufferDeviceAddress && g_vk.host_import;
     g_vk.bda |= g_vk.gmem_addr;
     VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT div = {
@@ -975,7 +1090,7 @@ static void create_device(void) {
     g_vkc.no_eds2 = !vkp_vkCmdSetDepthBiasEnable || !vkp_vkCmdSetPrimitiveRestartEnable;
     if (g_vkc.no_eds2) vkp_vkCmdSetDepthBiasEnable = NULL, vkp_vkCmdSetPrimitiveRestartEnable = NULL;
     LOG("[vk] Vulkan %u.%u%s: dynamic rendering %s, synchronization2 %s, extended dynamic state %s / %s\n",
-        VK_API_VERSION_MAJOR(g_vkc.api), VK_API_VERSION_MINOR(g_vkc.api), ENV("LARECOMP_VK_COMPAT") ? " (LARECOMP_VK_COMPAT)" : "",
+        VK_API_VERSION_MAJOR(g_vkc.api), VK_API_VERSION_MINOR(g_vkc.api), ENV("CEUS_VK_COMPAT") ? " (CEUS_VK_COMPAT)" : "",
         g_vkc.render_pass ? "no (render passes)" : "yes", g_vkc.sync1 ? "no (Vulkan 1.0 barriers)" : "yes",
         g_vkc.no_eds1 ? "no (in the pipelines)" : "yes", g_vkc.no_eds2 ? "no (in the pipelines)" : "yes");
     if (g_vk.vids) {
@@ -984,7 +1099,7 @@ static void create_device(void) {
         LOG("[vk] vertex input: %s\n", g_vk.vids ? "dynamic (VK_EXT_vertex_input_dynamic_state)" :
             "in each pipeline (vkCmdSetVertexInputEXT missing)");
     }
-    LOG("[vk] robust buffer / image access 2: %s\n", x_rb2 ? "yes" : "no");
+    LOG("[vk] robust buffer / image access 2: %s%s%s\n", x_rb2 ? "yes (" : "no: ", x_rb2 ? rb2_name : rb2_why, x_rb2 ? ")" : "");
     g_present_wait = x_pw ? (PFN_vkWaitForPresentKHR)vkGetDeviceProcAddr(g_vk.dev, "vkWaitForPresentKHR") : NULL;
     LOG("[vk] present watch: %s\n", g_present_wait ? "yes" : "no (no VK_KHR_present_wait)");
 
@@ -993,6 +1108,17 @@ static void create_device(void) {
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.dev, .instance = g_vk.inst,
                                  .pVulkanFunctions = &vf, .vulkanApiVersion = g_vkc.api,
                                  .flags = budget ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0};
+    // (test: CEUS_TEST_HEAP_LIMIT_MB=<n> - every device-local heap seen as that small, like an integrated GPU's
+    // carve-out: textures.c's budget fallback, #281)
+    VkDeviceSize heap_limit[VK_MAX_MEMORY_HEAPS];
+    if (getenv("CEUS_TEST_HEAP_LIMIT_MB")) {
+        VkPhysicalDeviceMemoryProperties mp;
+        vkGetPhysicalDeviceMemoryProperties(g_vk.phys, &mp);
+        for (uint32_t h = 0; h < VK_MAX_MEMORY_HEAPS; h++)
+            heap_limit[h] = h < mp.memoryHeapCount && (mp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+                                ? (VkDeviceSize)atoll(getenv("CEUS_TEST_HEAP_LIMIT_MB")) << 20 : VK_WHOLE_SIZE;
+        ai.pHeapSizeLimit = heap_limit;
+    }
     VK_CHECK(vmaCreateAllocator(&ai, &g_vk.vma));
     vk_log_memory("start");
 
@@ -1016,10 +1142,21 @@ static void create_device(void) {
         fseek(fp, 0, SEEK_END);
         sz = (size_t)ftell(fp);
         fseek(fp, 0, SEEK_SET);
-        data = malloc(sz);
-        if (fread(data, 1, sz, fp) != sz) sz = 0;
+        // (it only ever grows - 703 MB on #93's PC, ours about 200 after long sessions: past this, a new one)
+        if (sz > PCACHE_MAX) {
+            LOG("[vk] pipeline cache: %zu MB is too much: starting a new one\n", sz >> 20);
+            sz = 0;
+        }
+        if (sz) {
+            data = malloc(sz);
+            if (fread(data, 1, sz, fp) != sz) sz = 0;
+        }
         fclose(fp);
     }
+    const char *bad_e = getenv("CEUS_VK_BAD_CODE_FIX");
+    g_vk_no_opt = !(bad_e && !atoi(bad_e)) && bad_code_count() >= 2;
+    if (g_vk_no_opt) LOG("[vk] pipelines without optimization: the GPU met invalid instructions twice on this driver\n");
+    bad_shaders_load();
     VkPipelineCacheCreateInfo pc = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = sz,
                                     .pInitialData = data};
     if (vkCreatePipelineCache(g_vk.dev, &pc, NULL, &g_vk.pcache) != VK_SUCCESS) {
@@ -1036,6 +1173,7 @@ static void create_device(void) {
 
 // Saved atomically (temp file + rename: a crash mid-write leaves the previous one), with its tag; one save at a time
 void vk_pipeline_cache_save(void) {
+    if (pcache_off) return;  // (vk_bad_code_note: what it holds is what went wrong)
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&lock);
     size_t sz = 0;
@@ -1063,12 +1201,12 @@ static VkPresentModeKHR present_mode(void) {
     // MAILBOX by default: the game paces itself (vi.c's emulated 60 Hz vsync), and with FIFO every submission
     // queued behind the one waiting for a window image, so the game's fence waits followed the presentation engine:
     // a throttled / captured / busy compositor slowed the whole game (4-21 fps with the GPU mostly idle; mailbox:
-    // 60). No tearing. LARECOMP_VK_PRESENT=fifo|immediate|mailbox to choose.
+    // 60). No tearing. CEUS_VK_PRESENT=fifo|immediate|mailbox to choose.
     // Frame pacing / VSync:
     // - Off (Mailbox / Low latency): tear-free, non-blocking presentation. Essential for Frame Generation (90-120 FPS).
     // - On (VSync / FIFO): standard vertical sync. Note: with Frame Generation on 60 Hz monitors, FIFO forces 30 FPS.
     // - Off (Immediate / Uncapped): lowest latency, direct swapchain blit.
-    const char *e = ENV("LARECOMP_VK_PRESENT");
+    const char *e = ENV("CEUS_VK_PRESENT");
     VkPresentModeKHR want;
     if (e) {
         want = !strcmp(e, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR
@@ -1118,7 +1256,7 @@ static void create_swapchain(void) {
         if (pq || (scrgb && !hf.format)) hf = fmts[i];
     }
     g_vk.hdr_capable = hf.format != VK_FORMAT_UNDEFINED;
-    bool hdr = g_vk.hdr_capable && g_settings.hdr && !ENV("LARECOMP_NO_HDR");
+    bool hdr = g_vk.hdr_capable && g_settings.hdr && !ENV("CEUS_NO_HDR");
     VkSurfaceFormatKHR wf = hdr ? hf : sf;
     uint32_t count = caps.minImageCount + 1;
     if (caps.maxImageCount && count > caps.maxImageCount) count = caps.maxImageCount;
@@ -1197,7 +1335,7 @@ static void recreate_swapchain(void) {
 // in the game's GPU counters.
 extern __thread uint64_t g_blocked_ns;  // kernel.c
 #define WAITING(x) do { uint64_t w0_ = plat_now_ns(); rq_watch(#x, 0); x; rq_watch(NULL, 0); g_blocked_ns += plat_now_ns() - w0_; } while (0)
-// the same, also counted by place (dynamic resolution's log / LARECOMP_VK_PROF: 0 frame slot, 1 acquire, 2 present)
+// the same, also counted by place (dynamic resolution's log / CEUS_VK_PROF: 0 frame slot, 1 acquire, 2 present)
 uint64_t g_vk_frame_waits[4];
 #define WAITING_AT(i, x) do { uint64_t w0_ = plat_now_ns(); rq_watch(#x, 0); x; rq_watch(NULL, 0); uint64_t w1_ = plat_now_ns() - w0_; \
                               g_blocked_ns += w1_; g_vk_frame_waits[i] += w1_; } while (0)
@@ -1246,11 +1384,11 @@ bool vk_frame_begin(const float clear[4]) {
     WAITING(rec_wait_presents(rec_presents_queued()));
     if (rec_present_recreate()) recreate_swapchain();
     if (!g_vk.swapchain || (uint32_t)w != g_vk.sc_extent.width || (uint32_t)h != g_vk.sc_extent.height) recreate_swapchain();
-    else if (g_vk.hdr != (g_vk.hdr_capable && g_settings.hdr && !ENV("LARECOMP_NO_HDR"))) recreate_swapchain();  // (HDR switched)
+    else if (g_vk.hdr != (g_vk.hdr_capable && g_settings.hdr && !ENV("CEUS_NO_HDR"))) recreate_swapchain();  // (HDR switched)
     else if (present_mode_made != present_mode()) recreate_swapchain();  // (Present mode / VSync / FrameGen switched)
     if (!g_vk.swapchain) return false;
     static int trace = -1;
-    if (trace < 0) trace = ENV("LARECOMP_VK_TRACE") != NULL;
+    if (trace < 0) trace = ENV("CEUS_VK_TRACE") != NULL;
     if (trace) LOG("[vk] frame begin %dx%d (swapchain %ux%u)\n", w, h, g_vk.sc_extent.width, g_vk.sc_extent.height);
     slot = (slot + 1) % FRAMES;
     if (!acquire_sem[slot]) acquire_sem[slot] = binary_semaphore();
@@ -1349,7 +1487,7 @@ void *vk_frame_cmd(void) {
 // slot comes round after vk_frame_begin waited for the window submission three frames back, so normally that is
 // already so - which implies the recorder made that vkCmdExecuteCommands long before: the pool is this thread's alone
 // whenever it touches it. ImGui's own objects (pipeline, buffers, descriptor sets) were only ever used by this thread.
-// The recorder off, LARECOMP_VK_OVERLAY_DIRECT=1, or a second overlay in one frame: ImGui records into the window
+// The recorder off, CEUS_VK_OVERLAY_DIRECT=1, or a second overlay in one frame: ImGui records into the window
 // image's command buffer itself, after rec_drain (a no-op with the recorder off), as before.
 static VkCommandPool ov_pool[FRAMES];
 static VkCommandBuffer ov_cb[FRAMES];
@@ -1380,7 +1518,7 @@ static bool ov_slot_ready(void) {  // (the slot's pool and buffer exist, and the
 // vk_overlay_end with both
 void *vk_overlay_begin(void *window_cmd) {
     if (ov_direct < 0) {
-        const char *e = getenv("LARECOMP_VK_OVERLAY_DIRECT");
+        const char *e = getenv("CEUS_VK_OVERLAY_DIRECT");
         ov_direct = !rec_on() || (e && atoi(e) != 0);
         LOG("[vk] overlay: %s\n", ov_direct ? "recorded into the window image's command buffer" : "a secondary command buffer the recorder executes");
     }
@@ -1469,12 +1607,12 @@ static void present_recover(const char *why) {
 // What the screen really shows (#15, v0.1.8: the window froze again with the presents reported as shown - the
 // compositor kept an old image of the window): once a second, a hash of the desktop over the window (platform:
 // Windows, foreground window only). The game's image changing all along while the screen's stays the same for 3 s:
-// present_recover. LARECOMP_NO_SCREEN_WATCH=1: off; LARECOMP_TEST_SCREEN_STALE=1: a screen that never changes
+// present_recover. CEUS_NO_SCREEN_WATCH=1: off; CEUS_TEST_SCREEN_STALE=1: a screen that never changes
 // (also hidden / unfocused windows: tests the recovery).
 bool plat_window_screen_hash(void *hwnd, uint32_t *out);  // (runtime/platform: false = can't tell)
 static int screen_watch(void *arg) {
     (void)arg;
-    bool test = ENV("LARECOMP_TEST_SCREEN_STALE") != NULL, have = false;
+    bool test = ENV("CEUS_TEST_SCREEN_STALE") != NULL, have = false;
     uint32_t last_scr = 0, last_img = 0;
     int stale = 0;
     for (;;) {
@@ -1492,7 +1630,7 @@ static int screen_watch(void *arg) {
 // A window that stops showing the frames (#15: a GTX 1660 Super's window froze after about an hour while the game went
 // on presenting at 30 fps - sound on, F1's menu never seen; every present returned VK_SUCCESS). Checked with
 // VK_KHR_present_wait while the window has the focus: nothing shown for 3 s gets a new swapchain, and if that happens
-// again within a minute, FIFO presents for the rest of the session. LARECOMP_PRESENT_WATCH_ANY=1: also unfocused /
+// again within a minute, FIFO presents for the rest of the session. CEUS_PRESENT_WATCH_ANY=1: also unfocused /
 // hidden windows (a test: a hidden window shows nothing). Runs where the presents are made, right after one (the
 // recorder thread, rec_QueuePresentKHR: vkWaitForPresentKHR wants the swapchain synchronised with them); what it finds
 // goes to vk_frame_end (g_present_unseen), which makes the new swapchain.
@@ -1500,7 +1638,7 @@ void vk_present_watch(uint64_t id) {
     static uint64_t probe, probe_ns;
     static int any = -1;
     if (!g_present_wait) return;
-    if (any < 0) any = ENV("LARECOMP_PRESENT_WATCH_ANY") != NULL;
+    if (any < 0) any = ENV("CEUS_PRESENT_WATCH_ANY") != NULL;
     uint64_t now = SDL_GetTicksNS();
     SDL_WindowFlags f = SDL_GetWindowFlags(window);
     if (!any && (f & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))) { probe = 0; return; }
@@ -1559,11 +1697,11 @@ static void ui_watch(void) {
 
 // A stuck game (#38: the log just stopped, the window frozen): no frame shown for 20 s while the window is up (not
 // minimized) - said in the log, with where every thread is (plat_dump_threads), once per stall; and when
-// frames come back. LARECOMP_HANG_S=<seconds> (0: off; -<seconds>: (test) the dump once, that long after the start).
+// frames come back. CEUS_HANG_S=<seconds> (0: off; -<seconds>: (test) the dump once, that long after the start).
 static _Atomic uint64_t g_window_frames;  // (every frame shown: the game's and the start screen's, vk_frame_end)
 static int hang_watch(void *arg) {
     (void)arg;
-    double limit = ENV("LARECOMP_HANG_S") ? atof(ENV("LARECOMP_HANG_S")) : 20;
+    double limit = ENV("CEUS_HANG_S") ? atof(ENV("CEUS_HANG_S")) : 20;
     if (limit < 0) {
         SDL_Delay((uint32_t)(-limit * 1000));
         LOG("[hang] (test) where each thread is:\n");
@@ -1594,7 +1732,7 @@ static int hang_watch(void *arg) {
     }
 }
 
-// (test) LARECOMP_HDR_SHOT: the HDR window image read back -> the log ([hdr] nits: the largest, and how much of the
+// (test) CEUS_HDR_SHOT: the HDR window image read back -> the log ([hdr] nits: the largest, and how much of the
 // picture is above paper white) and build/hdr_shot.png (grey up to paper white, then red -> yellow up to the peak)
 static VkSpan hdr_shot;
 static float half_to_float(uint16_t h) {
@@ -1648,7 +1786,7 @@ static void hdr_shot_report(const void *px) {
 uint64_t renderer_present_count(void);
 void vk_frame_end(const char *shot_path) {
     if (!cur_frame.ok) return;
-    if (ab_on && ENV("LARECOMP_VK_ADDR_TEST") && renderer_present_count() == 600) {  // (test: the report without a fault)
+    if (ab_on && ENV("CEUS_VK_ADDR_TEST") && renderer_present_count() == 600) {  // (test: the report without a fault)
         while (atomic_flag_test_and_set_explicit(&ab_lock, memory_order_acquire)) {}
         uint64_t big = 0, end = 0;
         for (uint32_t i = 0, n = ab_count(); i < n; i++) {
@@ -1670,8 +1808,8 @@ void vk_frame_end(const char *shot_path) {
         image_barrier(cb, hi, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         vk_hdr_encode(cb, g_vk.sc_views[cur_frame.image], cur_frame.based ? g_vk.hdr_base_view : VK_NULL_HANDLE,
                       g_vk.hdr_views[cur_frame.image]);
-        static long hdr_shot_at = -1;  // (test) LARECOMP_HDR_SHOT=<window frame>: that HDR image read back (hdr_shot_report)
-        if (hdr_shot_at < 0) hdr_shot_at = ENV("LARECOMP_HDR_SHOT") ? atol(ENV("LARECOMP_HDR_SHOT")) : 0;
+        static long hdr_shot_at = -1;  // (test) CEUS_HDR_SHOT=<window frame>: that HDR image read back (hdr_shot_report)
+        if (hdr_shot_at < 0) hdr_shot_at = ENV("CEUS_HDR_SHOT") ? atol(ENV("CEUS_HDR_SHOT")) : 0;
         if (hdr_shot_at && (long)atomic_load(&g_window_frames) + 1 == hdr_shot_at) {
             uint32_t w = g_vk.sc_extent.width, h = g_vk.sc_extent.height, bpp = g_vk.hdr_format == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4;
             image_barrier(cb, hi, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -1706,7 +1844,7 @@ void vk_frame_end(const char *shot_path) {
     static bool sw_started;
     if (!sw_started) {
         sw_started = true;
-        SDL_Thread *t = ENV("LARECOMP_NO_SCREEN_WATCH") ? NULL : SDL_CreateThread(screen_watch, "screenwatch", NULL);
+        SDL_Thread *t = ENV("CEUS_NO_SCREEN_WATCH") ? NULL : SDL_CreateThread(screen_watch, "screenwatch", NULL);
         if (t) SDL_DetachThread(t);
     }
     if (atomic_exchange(&g_present_unseen, false)) present_recover(g_present_unseen_why);
@@ -1719,7 +1857,7 @@ void vk_frame_end(const char *shot_path) {
     }
     if (shot_path) {
         // (the PNG is encoded on a thread of its own: done here it held the frame ~250 ms - a periodic hitch with
-        // LARECOMP_SCREENSHOT_EVERY at 60 fps)
+        // CEUS_SCREENSHOT_EVERY at 60 fps)
         vk_wait_seq(seq);
         ShotJob *j = malloc(sizeof *j);
         j->w = g_vk.sc_extent.width, j->h = g_vk.sc_extent.height;
@@ -1778,7 +1916,7 @@ void backend_represent(void) {
 
 // ---- black frame probe: each presented game image, shrunk to 32x18 on the GPU and read back a few frames later; a
 // frame that comes out black between normal ones is logged ("[black]") with what was presented - the occasional black
-// flash. Costs one tiny blit a frame. LARECOMP_BLACK_PROBE=0: off.
+// flash. Costs one tiny blit a frame. CEUS_BLACK_PROBE=0: off.
 typedef struct { VkImage img; VmaAllocation im; VkBuffer buf; VmaAllocation bm; void *map; uint64_t seq, frame;
                  const void *tex; uint32_t w, h, fmt; bool used; } Probe;
 static Probe probes[4];
@@ -1835,7 +1973,7 @@ static void probe_check(Probe *p) {
 
 static void black_probe(TexBackend *b, const void *tex, uint64_t frame) {
     static int on = -1;
-    if (on < 0) { const char *e = ENV("LARECOMP_BLACK_PROBE"); on = !e || atoi(e) != 0; }
+    if (on < 0) { const char *e = ENV("CEUS_BLACK_PROBE"); on = !e || atoi(e) != 0; }
     if (!on || !b->image || (b->aspect & VK_IMAGE_ASPECT_COLOR_BIT) == 0) return;
     uint64_t done = vk_completed_seq();
     for (int i = 0; i < 4; i++) {  // (in frame order: the oldest first)
@@ -1884,7 +2022,7 @@ static void black_probe(TexBackend *b, const void *tex, uint64_t frame) {
     p->w = b->width, p->h = b->height, p->fmt = (uint32_t)b->format;
 }
 
-// (LARECOMP_VK_PROF) the present's time by part, per frame in the fps line ("present/frame"): submit = the frame's
+// (CEUS_VK_PROF) the present's time by part, per frame in the fps line ("present/frame"): submit = the frame's
 // last work submitted, acquire = frame slot + window image (waits included), scale = output scale / widescreen /
 // dynamic resolution, blit = the game image into the window (FSR / blit / AA recording), overlay = menu_render (ImGui),
 // end = the window image's submission + vkQueuePresentKHR, rest = test hooks and the fps line
@@ -1913,7 +2051,7 @@ static const char *pp_text(void) {
 // The GPU side of a present (the render thread when it's on, rqueue.c): the present pass, the overlay, shots.
 // frame: the number of this present (the game thread's frame when it was queued).
 void backend_present_now(NvnTexture *t, uint64_t frame) {
-    if (pp_on < 0) pp_on = getenv("LARECOMP_VK_PROF") != NULL;
+    if (pp_on < 0) pp_on = getenv("CEUS_VK_PROF") != NULL;
     if (pp_on) pp_t = SDL_GetTicksNS();
     static uint64_t prev_present_ns;
     uint64_t now_ns = SDL_GetTicksNS();
@@ -1947,9 +2085,9 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         extern bool widescreen_allowed(void);
         // render scale + placement in the window: runtime/nvn/output_scale.c (Video tab "Internal resolution");
         // GPU time since the last frame (exec.c's GPU timer; -1 without one: dynamic resolution goes by frame times):
-        // the game's submissions and the window image's (LARECOMP_DYNRES_COUNT_PRESENT=0: the game's only, as before)
+        // the game's submissions and the window image's (CEUS_DYNRES_COUNT_PRESENT=0: the game's only, as before)
         static int count_present = -1;
-        if (count_present < 0) count_present = !getenv("LARECOMP_DYNRES_COUNT_PRESENT") || atoi(getenv("LARECOMP_DYNRES_COUNT_PRESENT"));
+        if (count_present < 0) count_present = !getenv("CEUS_DYNRES_COUNT_PRESENT") || atoi(getenv("CEUS_DYNRES_COUNT_PRESENT"));
         static uint64_t sp_prev[4], wt_prev[4], cw_prev;
         static bool sp_have;
         uint64_t sp[4], wt[4];
@@ -1982,7 +2120,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         {   // the game's own crop of its window texture (handheld: 1280x720 of a 1920x1080 texture): only that part is the picture
             extern int g_present_crop[4], g_present_tex[2];
             const int *wc = g_present_crop, tw = g_present_tex[0], th = g_present_tex[1];
-            if (!ENV("LARECOMP_NO_WINDOW_CROP") && wc[2] > 0 && wc[3] > 0 && tw > 0 && th > 0 && (wc[2] < tw || wc[3] < th || wc[0] || wc[1])) {
+            if (!ENV("CEUS_NO_WINDOW_CROP") && wc[2] > 0 && wc[3] > 0 && tw > 0 && th > 0 && (wc[2] < tw || wc[3] < th || wc[0] || wc[1])) {
                 float cx = (float)wc[0] / tw, cy = (float)wc[1] / th, cw = (float)wc[2] / tw, ch = (float)wc[3] / th;
                 crop[0] = cx + crop[0] * cw; crop[1] = cy + crop[1] * ch; crop[2] *= cw; crop[3] *= ch;
             }
@@ -1999,10 +2137,10 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         memcpy(g_shot_crop, crop, sizeof crop);
         pp_mark(PP_BLIT);
         static long menu_at = -1;
-        if (menu_at < 0) menu_at = getenv("LARECOMP_MENU_AT") ? atol(getenv("LARECOMP_MENU_AT")) : 0;
+        if (menu_at < 0) menu_at = getenv("CEUS_MENU_AT") ? atol(getenv("CEUS_MENU_AT")) : 0;
         if (menu_at && (long)frame + 1 == menu_at) { extern void menu_test_open(void); menu_test_open(); }
         static long win_shot = -1;
-        if (win_shot < 0) win_shot = getenv("LARECOMP_WINDOW_SHOT") ? atol(getenv("LARECOMP_WINDOW_SHOT")) : 0;
+        if (win_shot < 0) win_shot = getenv("CEUS_WINDOW_SHOT") ? atol(getenv("CEUS_WINDOW_SHOT")) : 0;
         bool shot = win_shot && (long)frame + 1 == win_shot;
 
         fg_active = g_settings.framegen && !menu_is_open() && g_prev_frame_b && g_prev_frame_b->image && g_prev_frame_b != b;
@@ -2038,7 +2176,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         }
         g_prev_frame_b = b;
         pp_mark(PP_OVERLAY);
-        if (shot && getenv("LARECOMP_EXIT_AFTER_SHOT")) exit_after_shot();
+        if (shot && getenv("CEUS_EXIT_AFTER_SHOT")) exit_after_shot();
     } else {
         renderer_submit();
     }
@@ -2048,12 +2186,12 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
     vk_prof_frame(frame, SDL_GetTicksNS() - t0);
     frames++;
     static long shot_every = -1;
-    if (shot_every < 0) { const char *e = getenv("LARECOMP_SCREENSHOT_EVERY"); shot_every = e ? atol(e) : 0; }
-    {   // LARECOMP_GPUPROF_AT=<frame>[,<frame>...]: GPU time per pass of those frames ("[gpuprof]" in the log)
+    if (shot_every < 0) { const char *e = getenv("CEUS_SCREENSHOT_EVERY"); shot_every = e ? atol(e) : 0; }
+    {   // CEUS_GPUPROF_AT=<frame>[,<frame>...]: GPU time per pass of those frames ("[gpuprof]" in the log)
         extern bool g_gpuprof_frame;
         extern void vk_gpuprof_report(void);
         if (g_gpuprof_frame) { g_gpuprof_frame = false; vk_gpuprof_report(); }
-        const char *e = getenv("LARECOMP_GPUPROF_AT");
+        const char *e = getenv("CEUS_GPUPROF_AT");
         for (const char *p = e; p && *p;) {
             long at = strtol(p, (char **)&p, 10);
             if (at == (long)frame) { g_gpuprof_frame = true; break; }
@@ -2061,13 +2199,13 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         }
     }
     if (g_debug_frame) LOG("===== debug frame %llu =====\n", (unsigned long long)frame);
-    {   // LARECOMP_SHOT_AT=<frame>,<frame>,... (ascending): the game image at those frames -> build/frames/frame_N.png
+    {   // CEUS_SHOT_AT=<frame>,<frame>,... (ascending): the game image at those frames -> build/frames/frame_N.png
         static const char *next;
         static int init;
-        if (!init) { init = 1; next = getenv("LARECOMP_SHOT_AT"); if (next) mkdir("build/frames", 0755); }
+        if (!init) { init = 1; next = getenv("CEUS_SHOT_AT"); if (next) mkdir("build/frames", 0755); }
         while (next && *next) {
             long at = strtol(next, (char **)&next, 10);
-            if ((long)frame < at) { while (next > getenv("LARECOMP_SHOT_AT") && next[-1] != ',') next--; break; }
+            if ((long)frame < at) { while (next > getenv("CEUS_SHOT_AT") && next[-1] != ',') next--; break; }
             if ((long)frame == at) {
                 char path[256];
                 snprintf(path, sizeof path, "build/frames/frame_%05llu.png", (unsigned long long)frame);
@@ -2086,22 +2224,22 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
         LOG("[shot] frame %llu -> %s\n", (unsigned long long)frame, path);
     }
     static long shot_from = -1;
-    if (shot_from < 0) { const char *e = getenv("LARECOMP_SCREENSHOT_FROM"); shot_from = e ? atol(e) : 0; }
+    if (shot_from < 0) { const char *e = getenv("CEUS_SCREENSHOT_FROM"); shot_from = e ? atol(e) : 0; }
     if (shot_every && frame % shot_every == 0 && (long)frame >= shot_from) {
         char path[256];
         if (shot_from) mkdir("build/frames", 0755);
         snprintf(path, sizeof path, shot_from ? "build/frames/frame_%05llu.png" : "build/frame_%05llu.png",
                  (unsigned long long)frame);
         renderer_save_texture_tex(b, path);
-        // a series (SCREENSHOT_FROM) runs on until LARECOMP_WINDOW_SHOT exits
-        if (getenv("LARECOMP_EXIT_AFTER_SHOT") && !shot_from) exit_after_shot();
+        // a series (SCREENSHOT_FROM) runs on until CEUS_WINDOW_SHOT exits
+        if (getenv("CEUS_EXIT_AFTER_SHOT") && !shot_from) exit_after_shot();
     }
     double now = SDL_GetTicks() / 1000.0;
     static double fps_iv = -1, prev_present, max_gap;
-    if (fps_iv < 0) fps_iv = getenv("LARECOMP_FPS_INTERVAL") ? atof(getenv("LARECOMP_FPS_INTERVAL")) : 2.0;
+    if (fps_iv < 0) fps_iv = getenv("CEUS_FPS_INTERVAL") ? atof(getenv("CEUS_FPS_INTERVAL")) : 2.0;
     if (prev_present > 0 && now - prev_present > max_gap) max_gap = now - prev_present;
-    static double hitch_ms = -1;  // LARECOMP_LOG_HITCH_MS=<ms>: every present gap over that (tests: hitches per run)
-    if (hitch_ms < 0) hitch_ms = getenv("LARECOMP_LOG_HITCH_MS") ? atof(getenv("LARECOMP_LOG_HITCH_MS")) : 0;
+    static double hitch_ms = -1;  // CEUS_LOG_HITCH_MS=<ms>: every present gap over that (tests: hitches per run)
+    if (hitch_ms < 0) hitch_ms = getenv("CEUS_LOG_HITCH_MS") ? atof(getenv("CEUS_LOG_HITCH_MS")) : 0;
     if (hitch_ms > 0 && prev_present > 0 && (now - prev_present) * 1000 > hitch_ms)
         LOG("[hitch] t=%.2f frame %llu gap %.0f ms\n", now, (unsigned long long)frame, (now - prev_present) * 1000);
     extern void perfmon_frame_ex(uint64_t interval_ns, double replay_ms, double gpu_ms,
@@ -2173,7 +2311,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
     static double mem_at = 60.0;  // (memory in steady state: a minute in, then every 10 minutes)
     if (now >= mem_at) { vk_log_memory("playing"); mem_at = now + 600.0; }
     // once a minute, what the process holds (a leak: it grows over a long session). Which side - the guest's memory or
-    // the rest of the process (the renderer's host-side caches, the driver) - only with LARECOMP_MEM_SPLIT=1 (Windows:
+    // the rest of the process (the renderer's host-side caches, the driver) - only with CEUS_MEM_SPLIT=1 (Windows:
     // counting the guest's walks its whole window, a dropped frame each time; platform/windows.c plat_mem_usage)
     static double last_mem;
     uint64_t proc, guest;
@@ -2202,33 +2340,34 @@ static void present_hooks(void) {
     pace_frame();  // (pace.c: the game's 30 fps mode when frames don't fit 60)
     extern void input_frame(uint64_t frame);
     input_frame(total_frames);
-    static long slow_ms = -1;  // LARECOMP_SIM_SLOW_FRAME_MS=<ms>: sleep per presented frame (simulate a slow machine)
-    if (slow_ms < 0) slow_ms = getenv("LARECOMP_SIM_SLOW_FRAME_MS") ? atol(getenv("LARECOMP_SIM_SLOW_FRAME_MS")) : 0;
-    static long slow_until = -1;  // LARECOMP_SLOW_FRAME_UNTIL=<frame>: the stall ends there (frame pacing recovery tests)
-    if (slow_until < 0) slow_until = ENV("LARECOMP_SLOW_FRAME_UNTIL") ? atol(ENV("LARECOMP_SLOW_FRAME_UNTIL")) : 0;
+    static long slow_ms = -1;  // CEUS_SIM_SLOW_FRAME_MS=<ms>: sleep per presented frame (simulate a slow machine)
+    if (slow_ms < 0) slow_ms = getenv("CEUS_SIM_SLOW_FRAME_MS") ? atol(getenv("CEUS_SIM_SLOW_FRAME_MS")) : 0;
+    static long slow_until = -1;  // CEUS_SLOW_FRAME_UNTIL=<frame>: the stall ends there (frame pacing recovery tests)
+    if (slow_until < 0) slow_until = ENV("CEUS_SLOW_FRAME_UNTIL") ? atol(ENV("CEUS_SLOW_FRAME_UNTIL")) : 0;
     if (slow_ms > 0 && total_frames > 2600 && (!slow_until || (long)total_frames < slow_until)) SDL_Delay((Uint32)slow_ms);
     extern void fnprof_frame(uint64_t frame);
     fnprof_frame(total_frames);
     extern void warp_frame(uint64_t frame);
     warp_frame(total_frames);
-    extern void reboot_test_frame(uint64_t frame);  // runtime/main.c (LARECOMP_REBOOT_AT)
+    { extern int g_game_is_la; extern void ceus_cheats_frame(void); if (!g_game_is_la) ceus_cheats_frame(); }  // (runtime/ceus_cheats.c)
+    extern void reboot_test_frame(uint64_t frame);  // runtime/main.c (CEUS_REBOOT_AT)
     reboot_test_frame(total_frames);
     extern void save_editor_frame(uint64_t frame);
     save_editor_frame(total_frames);
     extern void vk_level_change_check(void);
     vk_level_change_check();
     static long debug_at = -1;
-    if (debug_at < 0) { const char *e = ENV("LARECOMP_DEBUG_FRAME"); debug_at = e ? atol(e) : 0; }
+    if (debug_at < 0) { const char *e = ENV("CEUS_DEBUG_FRAME"); debug_at = e ? atol(e) : 0; }
     extern volatile int g_debug_frame_request;
     if (g_debug_frame_request) { g_debug_frame_request = 0; debug_at = (long)total_frames + 1; }
-    // LARECOMP_DEBUG_FRAMES=<n> (with LARECOMP_DEBUG_FRAME / F9): dump n consecutive frames (build/pass_<frame>_NNN.png)
+    // CEUS_DEBUG_FRAMES=<n> (with CEUS_DEBUG_FRAME / F9): dump n consecutive frames (build/pass_<frame>_NNN.png)
     static long debug_n = -1;
-    if (debug_n < 0) { const char *e = ENV("LARECOMP_DEBUG_FRAMES"); debug_n = e && atol(e) > 1 ? atol(e) : 1; }
+    if (debug_n < 0) { const char *e = ENV("CEUS_DEBUG_FRAMES"); debug_n = e && atol(e) > 1 ? atol(e) : 1; }
     atomic_store(&debug_frames_at, debug_at), atomic_store(&debug_frames_n, debug_n);
     if (!rq_on()) debug_frame_after_present(total_frames - 1);
 }
 
-// The frames dumped (F9 / LARECOMP_DEBUG_FRAME) are decided where their lists are translated: with the render thread
+// The frames dumped (F9 / CEUS_DEBUG_FRAME) are decided where their lists are translated: with the render thread
 // that is after it ran the present before them (rqueue.c) - set here, on the game thread, the flag was over by the
 // time the render thread got to the frame, and F9 caught only its first few passes.
 void debug_frame_after_present(uint64_t frame) {
@@ -2242,7 +2381,7 @@ void backend_present(NvnTexture *t) {
     if (rq_on()) rq_present(t, frame, true);
     else backend_present_now(t, frame);
     uint64_t t1 = plat_now_ns();
-    g_present_ns += t1 - t0;  // (LARECOMP_LOG_PACE, pace.c)
+    g_present_ns += t1 - t0;  // (CEUS_LOG_PACE, pace.c)
     present_hooks();
     g_hooks_ns += plat_now_ns() - t1;
 }
@@ -2251,7 +2390,7 @@ void backend_present(NvnTexture *t) {
 void vk_exec_init(void);
 void vk_shaders_init(void);
 
-// The end of a validation run (LARECOMP_VK_VALIDATION, after backend_quit: the GPU idle, the pipeline cache kept):
+// The end of a validation run (CEUS_VK_VALIDATION, after backend_quit: the GPU idle, the pipeline cache kept):
 // the debug messenger goes, then the process ends at once - no vkDestroyDevice / vkDestroyInstance, no atexit
 // handlers, no DLL teardown. _exit() alone isn't enough on Windows: it ends in ExitProcess, which runs the layer's
 // and the driver's DLL teardown after every other thread is gone, and with the Khronos layer on NVIDIA that left the
@@ -2273,7 +2412,7 @@ static _Noreturn void validation_exit(void) {
     _Exit(0);
 }
 
-// LARECOMP_EXIT_AFTER_SHOT: the test run ends with its shot. As it always did (_exit: no cache save), except under
+// CEUS_EXIT_AFTER_SHOT: the test run ends with its shot. As it always did (_exit: no cache save), except under
 // validation: backend_quit, then validation_exit.
 static void exit_after_shot(void) {
     fflush(stderr);
@@ -2295,7 +2434,7 @@ void backend_quit(void) {
     static atomic_flag once = ATOMIC_FLAG_INIT;
     if (atomic_flag_test_and_set(&once)) return;
     static int trace = -1;
-    if (trace < 0) trace = getenv("LARECOMP_VK_TRACE") != NULL;
+    if (trace < 0) trace = getenv("CEUS_VK_TRACE") != NULL;
     if (trace) LOG("[vk] quit: stopping the render thread\n");
     rq_stop();
     if (trace) LOG("[vk] quit: stopping the recorder\n");
@@ -2327,22 +2466,22 @@ void ui_window_init(void) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) FATAL("SDL_Init: %s\n", SDL_GetError());
     input_load_user_mappings();
     int win_w = 1280, win_h = 720;
-    if (ENV("LARECOMP_WINDOW")) sscanf(ENV("LARECOMP_WINDOW"), "%dx%d", &win_w, &win_h);
+    if (ENV("CEUS_WINDOW")) sscanf(ENV("CEUS_WINDOW"), "%dx%d", &win_w, &win_h);
     SDL_WindowFlags wflags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (ENV("LARECOMP_HIDDEN")) wflags |= SDL_WINDOW_HIDDEN;
+    if (ENV("CEUS_HIDDEN")) wflags |= SDL_WINDOW_HIDDEN;
     {   // scripted test runs (user input ignored: runtime/hle/input.c input_user_blocked) open without taking the
         // keyboard focus from whatever the player is doing
-        const char *v = ENV("LARECOMP_NO_USER_INPUT");
-        bool scripted = v ? atoi(v) != 0 : (ENV("LARECOMP_INPUT") || ENV("LARECOMP_DOORJUMP_TEST") || ENV("LARECOMP_PLACE") ||
-                                            ENV("LARECOMP_HOST_INPUT") || ENV("LARECOMP_BIND_TEST"));
+        const char *v = ENV("CEUS_NO_USER_INPUT");
+        bool scripted = v ? atoi(v) != 0 : (ENV("CEUS_INPUT") || ENV("CEUS_DOORJUMP_TEST") || ENV("CEUS_PLACE") ||
+                                            ENV("CEUS_HOST_INPUT") || ENV("CEUS_BIND_TEST"));
         if (scripted) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
     }
-    window = SDL_CreateWindow("PokeL-ARecomp - Pokémon Legends: Arceus", win_w, win_h, wflags);
+    window = SDL_CreateWindow("Ceus - Pokémon Legends: Arceus", win_w, win_h, wflags);
     if (!window) FATAL("SDL_CreateWindow: %s\n", SDL_GetError());
     rt_window_icon(window);
     // Launcher always opens in windowed mode first; fullscreen applies once the game launches or if requested in-game
     extern int g_start_screen;
-    if (!g_start_screen && g_settings.fullscreen && !ENV("LARECOMP_WINDOW") && !ENV("LARECOMP_HIDDEN")) SDL_SetWindowFullscreen(window, true);
+    if (!g_start_screen && g_settings.fullscreen && !ENV("CEUS_WINDOW") && !ENV("CEUS_HIDDEN")) SDL_SetWindowFullscreen(window, true);
     create_instance();
     if (!SDL_Vulkan_CreateSurface(window, g_vk.inst, NULL, &g_vk.surface)) FATAL("SDL_Vulkan_CreateSurface: %s\n", SDL_GetError());
     pick_device();
@@ -2378,6 +2517,18 @@ void backend_clear_window(void) {
     rq_drain();
     static const float black[4] = {0, 0, 0, 1};
     if (g_vk.dev && vk_frame_begin(black)) vk_frame_end(NULL);
+}
+// A black frame with the overlay's notice line (menu_notice) on it, before the game shows any frame of its own: the
+// shader preparation at the game's GPU setup (shader_prep.c boot_progress) - minutes on a slow driver after an update,
+// a black window the players took for a hang and closed (#291 #297). On the game thread, which is in the preparation:
+// nothing else presents. CEUS_PREP_SHOT=<n>: the n-th such frame into build/prep.png (tests).
+void backend_notice_frame(void) {
+    static const float black[4] = {0, 0, 0, 1};
+    static long n, shot = -1;
+    if (shot < 0) shot = getenv("CEUS_PREP_SHOT") ? atol(getenv("CEUS_PREP_SHOT")) : 0;
+    if (!g_vk.dev || rq_stopping() || !vk_frame_begin(black)) return;
+    menu_render((void *)vk_cmd(), g_vk.sc_extent.width, g_vk.sc_extent.height);
+    vk_frame_end(shot && ++n == shot ? "build/prep.png" : NULL);
 }
 
 // [window]: what happens to the window (focus, minimised, covered, display) - #15: a window that stops responding
@@ -2430,9 +2581,9 @@ int ui_run(void) {
             input_handle_event(&e);
             atomic_store(&ui_stage, "waiting for events");
         }
-        static int stall = -1;  // (test: LARECOMP_TEST_UI_STALL=<s>: the window thread away for 8 s, that long after start)
-        if (stall < 0) stall = ENV("LARECOMP_TEST_UI_STALL") ? atoi(ENV("LARECOMP_TEST_UI_STALL")) : 0;
-        if (stall > 0 && SDL_GetTicks() > stall * 1000ull) { stall = 0; atomic_store(&ui_stage, "LARECOMP_TEST_UI_STALL"); SDL_Delay(8000); }
+        static int stall = -1;  // (test: CEUS_TEST_UI_STALL=<s>: the window thread away for 8 s, that long after start)
+        if (stall < 0) stall = ENV("CEUS_TEST_UI_STALL") ? atoi(ENV("CEUS_TEST_UI_STALL")) : 0;
+        if (stall > 0 && SDL_GetTicks() > stall * 1000ull) { stall = 0; atomic_store(&ui_stage, "CEUS_TEST_UI_STALL"); SDL_Delay(8000); }
         atomic_store(&ui_stage, "menu_apply_window_requests");
         menu_apply_window_requests(window);
         atomic_store(&ui_stage, "input_mouse_update");
@@ -2440,4 +2591,19 @@ int ui_run(void) {
         input_rumble_poll();
         input_led_poll();
     }
+}
+
+// (the start screen's Play page) a line about this GPU's driver when it looks too old, or NULL. Old drivers are behind
+// most "won't start" reports: issue #43, an Intel HD 520 on a 2020 driver (Vulkan 1.2.151) whose shader compiler
+// crashed on 227 of the game's shaders. Vulkan 1.2 still runs (vk.h VkCompat), but a GPU that tops out there usually
+// has a newer driver than the one installed, or is near the end of its support.
+const char *vk_driver_advice(bool pt) {
+    if (!g_vk.phys || g_vk.props.apiVersion >= VK_API_VERSION_1_3) return NULL;
+    static char msg[320];
+    snprintf(msg, sizeof msg, pt ? "Seu driver de vídeo só oferece Vulkan %u.%u. Se houver um driver mais novo para a sua placa "
+                                   "no site da NVIDIA / AMD / Intel, instale: driver antigo é a causa mais comum de travamentos."
+                                 : "Your graphics driver only offers Vulkan %u.%u. If there's a newer driver for your card on the "
+                                   "NVIDIA / AMD / Intel site, install it: old drivers are the most common cause of crashes.",
+             VK_API_VERSION_MAJOR(g_vk.props.apiVersion), VK_API_VERSION_MINOR(g_vk.props.apiVersion));
+    return msg;
 }

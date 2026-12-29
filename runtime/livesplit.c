@@ -154,7 +154,7 @@ static void send_line(const char *line, void *ctx) {
         if (w <= 0) { c->ok = false; return; }
         done += w;
     }
-    if (ENV("LARECOMP_LIVESPLIT_TRACE")) LOG("[livesplit] > %s\n", line);
+    if (ENV("CEUS_LIVESPLIT_TRACE")) LOG("[livesplit] > %s\n", line);
 }
 
 // the peer closed the connection (LiveSplit quit): a read that would block is fine

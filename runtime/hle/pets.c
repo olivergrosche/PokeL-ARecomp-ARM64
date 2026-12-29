@@ -155,10 +155,10 @@ static bool companion_allowed(const char *lv, int c) {
 void pets_game_tick(Cpu *c) {
     extern int game_in_play(void);
     extern int inventory_items_cursor(void);
-    {   // (test) LARECOMP_TEST_COMPANION=<1 BowWow, 2 Marin, 3 Ghost, 4 Rooster>: that companion, two seconds into play
+    {   // (test) CEUS_TEST_COMPANION=<1 BowWow, 2 Marin, 3 Ghost, 4 Rooster>: that companion, two seconds into play
         // in a level that allows one (set at the load it crashed: the player's actor wasn't up yet)
         static int want_test = -1, ticks;
-        if (want_test < 0) { const char *e = getenv("LARECOMP_TEST_COMPANION"); want_test = e ? atoi(e) : 0; }
+        if (want_test < 0) { const char *e = getenv("CEUS_TEST_COMPANION"); want_test = e ? atoi(e) : 0; }
         if (want_test > 0 && game_in_play()) {
             uint64_t ps = LD64(GA(PLAYER_STATUS_PTR));
             const char *lv = ps ? (const char *)(uintptr_t)ps : "";

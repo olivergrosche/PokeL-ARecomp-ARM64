@@ -15,6 +15,8 @@
 #include "platform.h"  // (Windows: win_compat.h's mkdir)
 
 // (the platform file's crash handling, never reached here)
+uint64_t g_watch_lo;
+void rt_crash_dialog(const char *text, const char *log_path) { (void)text; (void)log_path; abort(); }
 void rt_crash_explain(char *out, size_t n, const char *log_path) { (void)log_path; if (n) out[0] = 0; }
 bool rt_fault_watch(uint64_t a, uint64_t pc) { (void)a, (void)pc; return false; }
 uint64_t g_fault_lr;  // (dispatch.c's: the platform handler stores the faulting link register here)
@@ -80,9 +82,9 @@ int main(int argc, char **argv) {
     if (!getcwd(root, sizeof root)) return 2;
     strcat(root, "/root");
 #ifdef _WIN32
-    _putenv_s("LARECOMP_DATA_ROOT", root);
+    _putenv_s("CEUS_DATA", root);
 #else
-    setenv("LARECOMP_DATA_ROOT", root, 1);
+    setenv("CEUS_DATA", root, 1);
 #endif
     rt_paths_init();  // chdir to root/
     const char *O = "../other";

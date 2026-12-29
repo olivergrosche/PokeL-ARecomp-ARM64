@@ -7,7 +7,7 @@
 #   dependency lists of a probe), rt/ = the runtime libraries a `zig cc -shared` link uses and rt/link.rsp = that
 #   link's flags and libraries (runtime/gamebuild.c links with `zig lld-link @rt/link.rsp -LIBPATH:rt`).
 # Checked at the end: a probe compiled and linked with the slim copy and an empty cache builds nothing from source.
-# Another CPU's release (tools/za/dist-arm64.sh), made on this machine: ZIG_SLIM_FROM = that zig's folder (fetch_zig.sh
+# Another CPU's release (tools/ceus/dist-arm64.sh), made on this machine: ZIG_SLIM_FROM = that zig's folder (fetch_zig.sh
 # ZIG_TARGET / ZIG_OUT), ZIG_SLIM_OUT, ZIG_SLIM_TARGET = its triple (aarch64-windows-gnu) and ZIG_HOST = this machine's
 # zig.exe of the same version: run as zig-host.exe inside that folder (so it reads the same lib/), it builds the runtime
 # for the target - the same files the target's own zig would build - and the target's zig.exe is what ships.
@@ -60,7 +60,7 @@ cp $Z/lib/std/std.zig $O/lib/std/
 
 # 2. the runtime: a probe DLL importing from the exe, linked the way the full zig does it (-v: its lld-link line), for
 # the game code's CPU (without -mcpu zig builds it for this machine's)
-printf 'LIBRARY lasrecomp.exe\nEXPORTS\nprobe_host\n' > $W/host.def
+printf 'LIBRARY Ceus.exe\nEXPORTS\nprobe_host\n' > $W/host.def
 printf 'void probe_host(void);\n__declspec(dllexport) void probe(void) { probe_host(); }\n' > $W/dll.c
 ZA=$PWD/$ZR
 machine=i386:x86-64; [[ "${ZIG_SLIM_TARGET:-}" == aarch64* ]] && machine=arm64

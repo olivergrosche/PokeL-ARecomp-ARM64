@@ -35,7 +35,7 @@ typedef struct {  // (vt, chg, start: GA_FIELD - the address is GA_AT(...))
 } Kind;
 static const Kind g_kinds[] = {
     {GA_FIELD(HINOX_VTABLE), GA_FIELD(HINOX_CHANGE_STATE), 0xff0, 0x260, 0, 1, "Hinox", 0xff},                          // 0x53: 10 = request HinoxStart
-    // (found 2026-10-12 with tools placing each one on Field_13D: LARECOMP_MB_SCAN_NAME / _FORCE)
+    // (found 2026-10-12 with tools placing each one on Field_13D: CEUS_MB_SCAN_NAME / _FORCE)
     {GA_FIELD(SMASHER_VTABLE), GA_FIELD(SMASHER_CHANGE_STATE), 0x1110, 0x260, 0, 1, "Smasher", 0xff},                   // 0x5c (+ iron ball)
     {GA_FIELD(AVALAUNCH_VTABLE), GA_FIELD(AVALAUNCH_CHANGE_STATE), 0xff0, 0x260, 0, 1, "Avalaunch", 0xff},              // 0x60
     {GA_FIELD(ROLLING_BONES_VTABLE), GA_FIELD(ROLLING_BONES_CHANGE_STATE), 0xff0, 0x260, 0, 1, "Rolling Bones", 0xff},  // 0x51 (+ spike bar)
@@ -58,7 +58,7 @@ static Seen g_seen[MAX_SEEN];
 RT_ON_RESET(miniboss_reset) { memset(g_seen, 0, sizeof g_seen); }
 extern uint64_t renderer_present_count(void);
 
-static void log_new_vtable(uint64_t o, uint64_t vt) {  // LARECOMP_MB_LOG (RE): every actor class seen, once
+static void log_new_vtable(uint64_t o, uint64_t vt) {  // CEUS_MB_LOG (RE): every actor class seen, once
     static uint64_t vts[512];
     static int n;
     for (int i = 0; i < n; i++)
@@ -75,7 +75,7 @@ static void log_new_vtable(uint64_t o, uint64_t vt) {  // LARECOMP_MB_LOG (RE): 
         (unsigned long long)o, (unsigned long long)(LD64(vt + 0x100) - MAIN_BASE), name);
 }
 
-// LARECOMP_MB_SCAN=<vtable offsets, hex, comma-separated> (RE): finds the state machines inside actors of those classes
+// CEUS_MB_SCAN=<vtable offsets, hex, comma-separated> (RE): finds the state machines inside actors of those classes
 // (ctx pointer at +0x40 = the actor, state 0's enter function at +0x48 / +0x50), lists their states and logs changes
 static uint64_t g_scan_vt[16], g_scan_obj[8], g_scan_sm[8][8];
 static uint8_t g_scan_last[8][8];
@@ -86,16 +86,16 @@ static bool code_ptr(uint64_t p) { return p >= MAIN_BASE && p < GA(MAIN_CODE_SCA
 static void scan_seen(uint64_t o, uint64_t vt) {
     if (g_scan_nv < 0) {
         g_scan_nv = 0;
-        for (const char *p = ENV("LARECOMP_MB_SCAN"); p && *p && g_scan_nv < 16;) {
+        for (const char *p = ENV("CEUS_MB_SCAN"); p && *p && g_scan_nv < 16;) {
             g_scan_vt[g_scan_nv++] = MAIN_BASE + strtoull(p, (char **)&p, 16);
             while (*p == ',') p++;
         }
     }
     int k = 0;
     while (k < g_scan_nv && g_scan_vt[k] != vt) k++;
-    // LARECOMP_MB_SCAN_NAME=<text>: (also) actors whose level name (+0x18, "EnemyOctorok-<key>") contains it - a
+    // CEUS_MB_SCAN_NAME=<text>: (also) actors whose level name (+0x18, "EnemyOctorok-<key>") contains it - a
     // placed test actor keeps the name of the one it replaced; classes share base vtables
-    const char *want = ENV("LARECOMP_MB_SCAN_NAME");
+    const char *want = ENV("CEUS_MB_SCAN_NAME");
     bool named = want && strstr((const char *)(uintptr_t)(o + 0x18), want);
     if (k == g_scan_nv && !named) return;
     int fr = -1;
@@ -123,13 +123,13 @@ static void scan_seen(uint64_t o, uint64_t vt) {
         }
 }
 
-// LARECOMP_MB_DIFF (RE, with LARECOMP_MB_SCAN): at each state change of a scanned actor, its 32-bit fields (first
+// CEUS_MB_DIFF (RE, with CEUS_MB_SCAN): at each state change of a scanned actor, its 32-bit fields (first
 // 0x2000 bytes) that went down by 1..64 since the last change - its hit points among them
 static void scan_diff(int i, uint64_t o) {
     static uint32_t snap[8][0x800];
     static uint64_t snap_obj[8];
     const uint32_t *now = (const uint32_t *)(uintptr_t)o;
-    if (snap_obj[i] == o && !strcmp(ENV("LARECOMP_MB_DIFF"), "8")) {  // (=8: bytes and floats too)
+    if (snap_obj[i] == o && !strcmp(ENV("CEUS_MB_DIFF"), "8")) {  // (=8: bytes and floats too)
         const uint8_t *nb = (const uint8_t *)now, *sb = (const uint8_t *)snap[i];
         for (int b = 0; b < 0x2000; b++)
             if (nb[b] < sb[b] && sb[b] - nb[b] <= 16 && sb[b] < 64) LOG("[mb-diff]   +%#x (u8): %u -> %u\n", b, sb[b], nb[b]);
@@ -149,7 +149,7 @@ static void scan_tick(uint64_t frame) {
     for (int i = 0; i < 8; i++) {
         uint64_t o = g_scan_obj[i];
         if (!o) continue;
-        int alive = ENV("LARECOMP_MB_SCAN_NAME") && strstr((const char *)(uintptr_t)(o + 0x18), ENV("LARECOMP_MB_SCAN_NAME"));
+        int alive = ENV("CEUS_MB_SCAN_NAME") && strstr((const char *)(uintptr_t)(o + 0x18), ENV("CEUS_MB_SCAN_NAME"));
         for (int k = 0; k < g_scan_nv; k++) alive |= LD64(o) == g_scan_vt[k];
         if (!alive) { g_scan_obj[i] = 0; continue; }
         for (int j = 0; j < 8 && g_scan_sm[i][j]; j++) {
@@ -157,7 +157,7 @@ static void scan_tick(uint64_t frame) {
             if (st != g_scan_last[i][j]) {
                 LOG("[mb-scan] f%llu actor %llx sm +%#llx: %u -> %u\n", (unsigned long long)frame, (unsigned long long)o,
                     (unsigned long long)g_scan_sm[i][j], g_scan_last[i][j], st);
-                if (ENV("LARECOMP_MB_DIFF") && j == 0) scan_diff(i, o);
+                if (ENV("CEUS_MB_DIFF") && j == 0) scan_diff(i, o);
             }
             g_scan_last[i][j] = st;
         }
@@ -168,8 +168,8 @@ static void shadow_link_seen(uint64_t o);
 void rt_mb_seen(uint64_t o) {
     uint64_t vt = LD64(o);
     if (vt == GA(SHADOW_LINK_VTABLE)) shadow_link_seen(o);
-    if (ENV("LARECOMP_MB_LOG")) log_new_vtable(o, vt);
-    if (ENV("LARECOMP_MB_SCAN") || ENV("LARECOMP_MB_SCAN_NAME")) scan_seen(o, vt);
+    if (ENV("CEUS_MB_LOG")) log_new_vtable(o, vt);
+    if (ENV("CEUS_MB_SCAN") || ENV("CEUS_MB_SCAN_NAME")) scan_seen(o, vt);
     int k = 0;
     while (k < NKINDS && GA_AT(g_kinds[k].vt) != vt) k++;
     if (k == NKINDS) return;
@@ -182,7 +182,7 @@ void rt_mb_seen(uint64_t o) {
     if (free_i >= 0) g_seen[free_i] = (Seen){o, f, f, 0, k, 0, 0, 0, 0, 0};
 }
 
-// LARECOMP_MB_FORCE=<frame>:<sm offset hex>:<state>[:<change fn main offset hex>] (RE, with LARECOMP_MB_SCAN_NAME):
+// CEUS_MB_FORCE=<frame>:<sm offset hex>:<state>[:<change fn main offset hex>] (RE, with CEUS_MB_SCAN_NAME):
 // at that frame the scanned actor's state machine changes to that state (default change: Hinox's, main+0x3bfc60)
 static uint64_t scan_latest(void) {  // (the newest scanned actor: a reloaded room leaves stale copies in the list)
     for (int i = 7; i >= 0; i--)
@@ -196,13 +196,13 @@ static void force_tick(Cpu *c, uint64_t frame) {
     static int state;
     if (at == -2) {
         at = -1;
-        const char *e = ENV("LARECOMP_MB_FORCE");
+        const char *e = ENV("CEUS_MB_FORCE");
         unsigned long long smo = 0, ch = GA(HINOX_CHANGE_STATE) - MAIN_BASE;
         if (e && sscanf(e, "%ld:%llx:%d:%llx", &at, &smo, &state, &ch) >= 3) sm = smo, chg = MAIN_BASE + ch;
         else at = -1;
     }
-    static long zat = -2;  // LARECOMP_MB_ZONE=<frame>: the dungeon zone manager's room-entry call on the scanned actor
-    if (zat == -2) zat = ENV("LARECOMP_MB_ZONE") ? atol(ENV("LARECOMP_MB_ZONE")) : -1;
+    static long zat = -2;  // CEUS_MB_ZONE=<frame>: the dungeon zone manager's room-entry call on the scanned actor
+    if (zat == -2) zat = ENV("CEUS_MB_ZONE") ? atol(ENV("CEUS_MB_ZONE")) : -1;
     if (zat >= 0 && (long)frame == zat && scan_latest()) {
         uint64_t saved[31], sp = c->sp;
         memcpy(saved, c->x, sizeof saved);
@@ -224,14 +224,14 @@ static void force_tick(Cpu *c, uint64_t frame) {
         (unsigned long long)sm, state);
 }
 
-// LARECOMP_MB_BOT=<frame>[:<safe states, '.'-separated>] (test, with LARECOMP_MB_SCAN_NAME): from that frame Link
-// walks at the scanned actor and slashes when close - a scripted fight (LARECOMP_CHEATS=hearts keeps him alive); with
+// CEUS_MB_BOT=<frame>[:<safe states, '.'-separated>] (test, with CEUS_MB_SCAN_NAME): from that frame Link
+// walks at the scanned actor and slashes when close - a scripted fight (CEUS_CHEATS=hearts keeps him alive); with
 // safe states (its first state machine's), he backs off while it is in any other
 static void bot_tick(uint64_t frame) {
     static long at = -2;
     static int safe[8], nsafe;
     if (at == -2) {
-        const char *e = ENV("LARECOMP_MB_BOT");
+        const char *e = ENV("CEUS_MB_BOT");
         at = e ? strtol(e, (char **)&e, 10) : -1;
         while (e && *e && nsafe < 8) safe[nsafe++] = (int)strtol(e + 1, (char **)&e, 10);
     }
@@ -255,8 +255,8 @@ static void bot_tick(uint64_t frame) {
         if (d < 4.5f) g_test_lx = (int32_t)(-dx / d * 32767), g_test_ly = (int32_t)(dz / d * 32767), g_test_stick_until = frame + 2;
         return;
     }
-    static uint64_t charge_from;  // (LARECOMP_MB_BOT_SPIN: B held while closing in, released next to it - spin attack)
-    if (ENV("LARECOMP_MB_BOT_SPIN")) {
+    static uint64_t charge_from;  // (CEUS_MB_BOT_SPIN: B held while closing in, released next to it - spin attack)
+    if (ENV("CEUS_MB_BOT_SPIN")) {
         if (!charge_from || frame > g_test_buttons_until + 20) charge_from = frame;
         bool charged = frame - charge_from > 70;
         if (!(charged && d < 1.8f)) g_test_buttons = 2, g_test_buttons_until = frame + 1;
@@ -272,14 +272,14 @@ static void bot_tick(uint64_t frame) {
     }
 }
 
-// LARECOMP_MB_LIFE=<frame>:<component offset hex>[:<field hex>:<int16>] (test, with LARECOMP_MB_SCAN_NAME): at that
+// CEUS_MB_LIFE=<frame>:<component offset hex>[:<field hex>:<int16>] (test, with CEUS_MB_SCAN_NAME): at that
 // frame log the scanned actor's component [actor + offset] (its first 0x100 bytes as int16) and optionally set a field
 static void life_tick(uint64_t frame) {
     static long at = -2;
     static unsigned long long off, field;
     static int val, set;
     if (at == -2) {
-        const char *e = ENV("LARECOMP_MB_LIFE");
+        const char *e = ENV("CEUS_MB_LIFE");
         at = -1;
         if (e) set = sscanf(e, "%ld:%llx:%llx:%d", &at, &off, &field, &val) == 4;
     }
@@ -296,8 +296,8 @@ static void life_tick(uint64_t frame) {
     for (int i = 0; i < 0x100; i += 2) n += snprintf(line + n, sizeof line - n, "%x:%d ", i, *(int16_t *)(uintptr_t)(comp + i));
     LOG("[mb-life] f%llu %llx: %s\n", (unsigned long long)frame, (unsigned long long)comp, line);
     if (set) *(int16_t *)(uintptr_t)(comp + field) = (int16_t)val;
-    if (ENV("LARECOMP_MB_SMDUMP")) {  // (RE: a state machine's raw entries)
-        uint64_t sm = scan_latest() + strtoull(ENV("LARECOMP_MB_SMDUMP"), NULL, 16);
+    if (ENV("CEUS_MB_SMDUMP")) {  // (RE: a state machine's raw entries)
+        uint64_t sm = scan_latest() + strtoull(ENV("CEUS_MB_SMDUMP"), NULL, 16);
         for (int st = 0; st < 20; st++) {
             uint64_t e = sm + 0x40 + st * 0x30;
             LOG("[mb-sm] %d: %llx %llx %llx %llx %llx %llx\n", st, (unsigned long long)LD64(e), (unsigned long long)LD64(e + 8),
@@ -307,14 +307,14 @@ static void life_tick(uint64_t frame) {
     }
 }
 
-// LARECOMP_MB_KILL=<frame>:<sm offset hex>:<change fn main offset hex> (test, with LARECOMP_MB_SCAN_NAME): the scanned
+// CEUS_MB_KILL=<frame>:<sm offset hex>:<change fn main offset hex> (test, with CEUS_MB_SCAN_NAME): the scanned
 // actor dies as from a last hit - hit points 0, then its state machine to its End event's state (the state whose
 // entry is an event state named <Name>End)
 static void kill_tick(Cpu *c, uint64_t frame) {
     static long at = -2;
     static unsigned long long smo, chg;
     if (at == -2) {
-        const char *e = ENV("LARECOMP_MB_KILL");
+        const char *e = ENV("CEUS_MB_KILL");
         at = -1;
         if (!e || sscanf(e, "%ld:%llx:%llx", &at, &smo, &chg) != 3) at = -1;
     }
@@ -434,7 +434,7 @@ uint32_t rt_gohma_heading(uint64_t gohma, uint32_t track) {
         float b = a + (t + 1) / 2 * 0.7853982f * (t % 2 ? 1 : -1);
         if (!wall_at(p[0] + sinf(b) * 1.5f, p[2] + cosf(b) * 1.5f)) { a = b; break; }
     }
-    if (ENV("LARECOMP_LOG_ROAM")) LOG("[roam] Gohma at %.1f %.1f heads %.0f deg (Link %.1f %.1f)\n", p[0], p[2], a * 57.29578f, g_link[0], g_link[2]);
+    if (ENV("CEUS_LOG_ROAM")) LOG("[roam] Gohma at %.1f %.1f heads %.0f deg (Link %.1f %.1f)\n", p[0], p[2], a * 57.29578f, g_link[0], g_link[2]);
     return (uint32_t)(int32_t)(a * (2147483648.0f / 3.14159265f));
 }
 
@@ -451,7 +451,7 @@ static void gohma_walls(uint64_t gohma) {
     if (!wall_at(p[0] + sinf(a) * ahead, p[2] + cosf(a) * ahead)) return;
     *(float *)(uintptr_t)(gohma + 0x15e4) = 0;
     *(int16_t *)(uintptr_t)(gohma + 0x15a4) = *(int16_t *)(uintptr_t)(gohma + 0x15a6);
-    if (ENV("LARECOMP_LOG_ROAM")) LOG("[roam] Gohma at %.1f %.1f: wall ahead, move ends\n", p[0], p[2]);
+    if (ENV("CEUS_LOG_ROAM")) LOG("[roam] Gohma at %.1f %.1f: wall ahead, move ends\n", p[0], p[2]);
 }
 
 // Cue Ball on the Field rolls the loop of four corners fitted to its screen (enemies.py fit_rail): state 2 rolls to
@@ -490,7 +490,7 @@ static void avalaunch_tick(Cpu *c, Seen *s, const Kind *k, uint64_t frame) {
     uint8_t st = *(uint8_t *)(uintptr_t)(s->obj + k->sm + 0xd);
     if (!stuck_or_due(s, p, st == 2 || st == 3, frame)) return;
     set_state(c, s, k, st == 2 ? 3 : 2);
-    if (ENV("LARECOMP_LOG_ROAM")) LOG("[roam] Avalaunch at %.1f %.1f switches (%s)\n", p[0], p[2], st == 2 ? "home" : "out");
+    if (ENV("CEUS_LOG_ROAM")) LOG("[roam] Avalaunch at %.1f %.1f switches (%s)\n", p[0], p[2], st == 2 ? "home" : "out");
 }
 
 static void cueball_tick(Cpu *c, Seen *s, const Kind *k, uint64_t frame) {
@@ -505,7 +505,7 @@ static void cueball_tick(Cpu *c, Seen *s, const Kind *k, uint64_t frame) {
     if (!due_ok && was_stuck < 19) { s->flip_at = 0; return; }  // (state 2: a random turn waits for the loop)
     *(uint8_t *)(uintptr_t)(s->obj + 0x1731) ^= 1;
     set_state(c, s, k, 8);
-    if (ENV("LARECOMP_LOG_ROAM")) LOG("[roam] Cue Ball at %.1f %.1f turns back\n", p[0], p[2]);
+    if (ENV("CEUS_LOG_ROAM")) LOG("[roam] Cue Ball at %.1f %.1f turns back\n", p[0], p[2]);
 }
 
 static bool is_copy(uint64_t o, const Kind *k) {  // (a copy keeps the level name of the enemy it replaced)
@@ -609,7 +609,7 @@ static void shadow_link_tick(Cpu *c, uint64_t frame) {
 }
 
 void miniboss_tick(Cpu *c, uint64_t frame) {
-    if (ENV("LARECOMP_MB_SCAN") || ENV("LARECOMP_MB_SCAN_NAME")) scan_tick(frame);
+    if (ENV("CEUS_MB_SCAN") || ENV("CEUS_MB_SCAN_NAME")) scan_tick(frame);
     force_tick(c, frame);
     bot_tick(frame);
     life_tick(frame);
@@ -635,7 +635,7 @@ void miniboss_tick(Cpu *c, uint64_t frame) {
         if (!strcmp(k->name, "Avalaunch")) avalaunch_tick(c, s, k, frame);
         uint8_t st = *(uint8_t *)(uintptr_t)(s->obj + k->sm + 0xd);
         if (k->then && s->woken && st == k->fight && frame - s->woken_at >= 2) set_state(c, s, k, k->then);
-        if (ENV("LARECOMP_LOG_MB_Y") && frame % 5 == 0 && s->woken && LD64(s->obj + 0x80)) {  // (RE: height by state)
+        if (ENV("CEUS_LOG_MB_Y") && frame % 5 == 0 && s->woken && LD64(s->obj + 0x80)) {  // (RE: height by state)
             const float *q = (const float *)(uintptr_t)(LD64(s->obj + 0x80) + 0x80);
             LOG("[mb-y] f%llu %s %llx st %u at %.2f %.2f %.2f\n", (unsigned long long)frame, k->name,
                 (unsigned long long)s->obj, st, q[0], q[1], q[2]);

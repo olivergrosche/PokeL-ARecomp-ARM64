@@ -61,7 +61,7 @@
 // resolution stayed at 30 outdoors, backing off: 10 ms GPU limit, up to 16x the wait). The hold ends and 60 gets a
 // fresh try, with a hitch's grace; frames that don't fit hold again as on a first try. Dynamic's own steps are not
 // a setting change: its scale follows the load, and a reset there would bring back the 60 / 30 flicker on the edge.
-// LARECOMP_PACE=0: off (the game's own choice, flips and all).
+// CEUS_PACE=0: off (the game's own choice, flips and all).
 #define PACE_SLOW_NS 20000000ull
 #define PACE_GPU_MS 15.0  // (16.7 ms a frame at 60, less some for the window image and jitter)
 // A hold that frames shown late started (see pace_frame): the GPU's own time must leave room for the window's image and
@@ -146,28 +146,28 @@ void pace_settings_changed(const char *what) {
     __atomic_store_n(&reset_what, what, __ATOMIC_RELEASE);
 }
 
-bool pace_is_slow(void) { return pace_slow; }
+bool pace_is_slow(void) { return !g_game_is_la || pace_slow; }
 uint64_t pace_frames_over(void) {
     uint64_t n = stat_pace_over;
     stat_pace_over = 0;
     return n;
 }
 
-// LARECOMP_SPIKE_MS=<ms> [LARECOMP_SPIKE_EVERY=<frames>, default 60]: the presenting (game) thread sleeps that long
+// CEUS_SPIKE_MS=<ms> [CEUS_SPIKE_EVERY=<frames>, default 60]: the presenting (game) thread sleeps that long
 // every that many frames from frame 2700 on (in play after a scripted load): a CPU-side hitch with the GPU idle
-// (dynamic resolution tests). LARECOMP_SPIKE_FROM / LARECOMP_SPIKE_UNTIL=<frame>: other first / last frames (with
+// (dynamic resolution tests). CEUS_SPIKE_FROM / CEUS_SPIKE_UNTIL=<frame>: other first / last frames (with
 // EVERY=1: a machine too slow for 60 for a while - the 30 fps hold and the way back, frame pacing tests).
-// LARECOMP_SPIKE_IDLE=1: the sleep counts as idle (blocked), as a wait for the GPU's frame through the window's image
+// CEUS_SPIKE_IDLE=1: the sleep counts as idle (blocked), as a wait for the GPU's frame through the window's image
 // does - frames shown late with a short busy time (a GPU-bound machine).
 static void spike_test(void) {
     static long ms = -1, every, frame, from, until, idle;
     if (ms < 0) {
-        idle = getenv("LARECOMP_SPIKE_IDLE") && atoi(getenv("LARECOMP_SPIKE_IDLE"));
-        ms = getenv("LARECOMP_SPIKE_MS") ? atol(getenv("LARECOMP_SPIKE_MS")) : 0;
-        every = getenv("LARECOMP_SPIKE_EVERY") ? atol(getenv("LARECOMP_SPIKE_EVERY")) : 60;
+        idle = getenv("CEUS_SPIKE_IDLE") && atoi(getenv("CEUS_SPIKE_IDLE"));
+        ms = getenv("CEUS_SPIKE_MS") ? atol(getenv("CEUS_SPIKE_MS")) : 0;
+        every = getenv("CEUS_SPIKE_EVERY") ? atol(getenv("CEUS_SPIKE_EVERY")) : 60;
         if (every < 1) every = 60;
-        from = getenv("LARECOMP_SPIKE_FROM") ? atol(getenv("LARECOMP_SPIKE_FROM")) : 2700;
-        until = getenv("LARECOMP_SPIKE_UNTIL") ? atol(getenv("LARECOMP_SPIKE_UNTIL")) : 0;
+        from = getenv("CEUS_SPIKE_FROM") ? atol(getenv("CEUS_SPIKE_FROM")) : 2700;
+        until = getenv("CEUS_SPIKE_UNTIL") ? atol(getenv("CEUS_SPIKE_UNTIL")) : 0;
     }
     if (ms > 0 && ++frame > from && (!until || frame <= until) && frame % every == 0) {
         uint64_t t0 = plat_now_ns();
@@ -192,11 +192,24 @@ static uint64_t pace_scene(void) {
 
 void pace_frame(void) {
     spike_test();
+    // Ceus already waits on its fixed 30 Hz clock before queueing the frame.
+    // Skip the legacy mode controller and its unrelated guest memory accesses.
+    if (!g_game_is_la) {
+        static uint64_t prev;
+        const uint64_t now = plat_now_ns();
+        slow_frame_present(now, plat_thread_cpu_ns());
+        if (prev && now > prev) {
+            const uint64_t period = now - prev;
+            stat_pace_over += period > CEUS_FRAME_NS + 1000000ull;
+            static int log = -1;
+            if (log < 0) log = getenv("CEUS_LOG_PACE") != NULL;
+            if (log) LOG("[pace] period %.2f ms (target 33.33 ms)\n", period / 1e6);
+        }
+        prev = now;
+        return;
+    }
     static int on = -1;
-    if (on < 0) { const char *e = getenv("LARECOMP_PACE"); on = !e || atoi(e) != 0; }
-    // (Link's Awakening only: the hold writes its game manager - Pokémon Z-A has its own frame mode, rt_za_frame_cfg,
-    // and sizes its dynamic resolution from these counters; slow-looking ones dropped its resolution)
-    if (!g_game_is_la) on = 0;
+    if (on < 0) { const char *e = getenv("CEUS_PACE"); on = !e || atoi(e) != 0; }
     static uint64_t last, last_wait;
     static uint8_t over[60];  // (bit 0: over - busy or late; bit 1: over by busy time)
     static float recent[60];  // the last 60 frames' cost (ms at 60 fps)
@@ -207,7 +220,7 @@ void pace_frame(void) {
     static uint64_t last_tcpu, last_rcpu;
     extern uint64_t rq_render_cpu_ns(void);  // rqueue.c: the render thread's CPU time so far (0: no render thread)
     uint64_t now = plat_now_ns(), w = g_blocked_ns, tcpu = plat_thread_cpu_ns(), rcpu = rq_render_cpu_ns();
-    slow_frame_present(now, tcpu);  // (slowframe.c: the "[slow]" line of a frame over LARECOMP_SLOW_FRAME_MS)
+    slow_frame_present(now, tcpu);  // (slowframe.c: the "[slow]" line of a frame over CEUS_SLOW_FRAME_MS)
     uint64_t p = now - last, wt = w - last_wait, tc = tcpu - last_tcpu, rc = rcpu - last_rcpu;
     bool first = !last;
     last = now, last_wait = w, last_tcpu = tcpu, last_rcpu = rcpu;
@@ -255,8 +268,8 @@ void pace_frame(void) {
     if (pace_slow && rc / 1e6 > cost && rc < 60000000ull) cost = rc / 1e6;
     avg = avg ? avg + (cost - avg) * 0.05 : cost;
     if (gpu_ms >= 0) gpu_avg = gpu_avg >= 0 ? gpu_avg + ((gpu_ms < 100 ? gpu_ms : 100) - gpu_avg) * 0.05 : gpu_ms;
-    static int log = -1;  // LARECOMP_LOG_PACE=1: each frame's period, vsync wait and busy time
-    if (log < 0) log = getenv("LARECOMP_LOG_PACE") != NULL;
+    static int log = -1;  // CEUS_LOG_PACE=1: each frame's period, vsync wait and busy time
+    if (log < 0) log = getenv("CEUS_LOG_PACE") != NULL;
     extern __thread uint64_t g_rq_wait_ns;  // rqueue.c: waits for the render thread (translation), counted as busy
     static uint64_t last_rq;
     uint64_t rqw = g_rq_wait_ns - last_rq;
@@ -307,7 +320,7 @@ void pace_frame(void) {
     over[idx] = (uint8_t)(o | b << 1);
     recent[idx] = (float)(late && p / 1e6 > cost ? p / 1e6 : cost);
     idx = (idx + 1) % 60;
-    if (!on) return;  // (measured and counted all the same: LARECOMP_LOG_PACE, the stats)
+    if (!on) return;  // (measured and counted all the same: CEUS_LOG_PACE, the stats)
     float med = median60(recent);
     if (!pace_slow && back_at && backoff > 1 && now - back_at > 60000000000ull) {
         backoff = 1;

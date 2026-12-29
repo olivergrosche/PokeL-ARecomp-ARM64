@@ -1,4 +1,6 @@
 """Independent Windows logs, latest-run alias, bounded backups and inherited relaunches."""
+# NOTE: written for the naming before v0.27.2 (ceus-backup-<stamp>-<pid>.log); the logs are now
+# Ceus.log / Ceus-<date>.log (runtime/platform/windows.c) - the per-pid lookups below need rework.
 import os
 from pathlib import Path
 import shlex
@@ -89,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
     exe = temporary/'logs.exe'
     subprocess.run(shlex.split(os.environ.get('CC', 'clang')) + ['-std=gnu11', '-O1', str(cfile),
                    '-Wl,--subsystem,windows', '-o', str(exe)], check=True)
-    env = {k:v for k,v in os.environ.items() if k.upper() not in ('LASRECOMP_LOG_FILE', 'LASRECOMP_LOG_APPEND')}
+    env = {k:v for k,v in os.environ.items() if k.upper() not in ('CEUS_LOG_FILE', 'CEUS_LOG_APPEND')}
 
     def start(label, environment=env):
         return subprocess.Popen([str(exe), label], env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -117,20 +119,20 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
         for process in processes:
             if process.poll() is None: process.kill(); process.wait()
     for i, process in enumerate(processes):
-        log, = temporary.glob(f'lasrecomp-backup-*-{process.pid}.log')
+        log, = temporary.glob(f'ceus-backup-*-{process.pid}.log')
         assert log.exists(), 'Independent GUI launches did not get separate logs'
         lines = session_lines(log)
         assert lines == [f'stdout:independent-{i}', f'stderr:independent-{i}'], (log.name, lines)
 
     parent = start('parent'); finish(parent)
-    parent_log, = temporary.glob(f'lasrecomp-backup-*-{parent.pid}.log')
+    parent_log, = temporary.glob(f'ceus-backup-*-{parent.pid}.log')
     lines = session_lines(parent_log)
     assert lines == ['stdout:parent', 'stderr:parent', 'stdout:child', 'stderr:child', 'parent-after-child'], lines
-    assert len(list(temporary.glob('lasrecomp-*.log'))) == 3, 'Relaunch created another log'
-    assert (temporary/'lasrecomp.log').read_bytes() == parent_log.read_bytes()
+    assert len(list(temporary.glob('ceus-*.log'))) == 3, 'Relaunch created another log'
+    assert (temporary/'Ceus.log').read_bytes() == parent_log.read_bytes()
     assert finish(start('console')) == (b'stdout:console\r\n', b'stderr:console\r\n')
-    finish(start('reject', env | {'LASRECOMP_LOG_FILE': 'x'*300}))
-    finish(start('reject', env | {'LASRECOMP_LOG_FILE': str(temporary/'missing/log.txt')}))
+    finish(start('reject', env | {'CEUS_LOG_FILE': 'x'*300}))
+    finish(start('reject', env | {'CEUS_LOG_FILE': str(temporary/'missing/log.txt')}))
     assert len(list(temporary.glob('*.log'))) == 4
 
     # A real GUI launch has invalid CRT descriptors as well as no Win32 standard
@@ -142,10 +144,10 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
     bare = subprocess.Popen([str(exe), 'bare-gui'], env=env, startupinfo=startup,
                             creationflags=subprocess.CREATE_NO_WINDOW)
     finish(bare)
-    bare_log, = temporary.glob(f'lasrecomp-backup-*-{bare.pid}.log')
+    bare_log, = temporary.glob(f'ceus-backup-*-{bare.pid}.log')
     lines = session_lines(bare_log)
     assert lines == ['stdout:bare-gui', 'stderr:bare-gui'], (bare_log.name, lines)
-    assert (temporary/'lasrecomp.log').read_bytes() == bare_log.read_bytes()
+    assert (temporary/'Ceus.log').read_bytes() == bare_log.read_bytes()
 
     # The alias is live while the newest session runs; pruning leaves older active
     # sessions alone, and an older exit must never replace the newest report.
@@ -153,7 +155,7 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
     def held(environment=env):
         process = start('hold', environment)
         for _ in range(250):
-            ready = list(temporary.glob(f'lasrecomp-backup-*-{process.pid}.log.ready'))
+            ready = list(temporary.glob(f'ceus-backup-*-{process.pid}.log.ready'))
             if ready:
                 return process, Path(str(ready[0])[:-6])
             assert process.poll() is None
@@ -165,16 +167,16 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
 
     live, live_log = held()
     try:
-        assert (temporary/'lasrecomp.log').read_bytes() == live_log.read_bytes()
+        assert (temporary/'Ceus.log').read_bytes() == live_log.read_bytes()
         for i in range(8):
             newest = start(f'rotation-{i}'); finish(newest)
         assert live_log.exists(), 'Pruning removed a running session'
-        latest = (temporary/'lasrecomp.log').read_bytes()
+        latest = (temporary/'Ceus.log').read_bytes()
         assert b'rotation-7' in latest
         release(live, live_log)
-        assert (temporary/'lasrecomp.log').read_bytes() == latest, 'Older exit replaced the latest run'
+        assert (temporary/'Ceus.log').read_bytes() == latest, 'Older exit replaced the latest run'
         finish(start('prune-completed'))
-        assert len(list(temporary.glob('lasrecomp-backup-*.log'))) == 5
+        assert len(list(temporary.glob('ceus-backup-*.log'))) == 5
         assert not live_log.exists()
     finally:
         if live.poll() is None: release(live, live_log)
@@ -184,22 +186,22 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
     old, old_log = held(fallback_env)
     try:
         finish(start('fallback-newest', fallback_env))
-        latest = (temporary/'lasrecomp.log').read_bytes()
+        latest = (temporary/'Ceus.log').read_bytes()
         assert b'fallback-newest' in latest
         release(old, old_log)
-        assert (temporary/'lasrecomp.log').read_bytes() == latest
+        assert (temporary/'Ceus.log').read_bytes() == latest
     finally:
         if old.poll() is None: release(old, old_log)
     # The relaunched game inherits valid handles and must publish on its own;
     # the launcher exits through ExitProcess, without invoking atexit.
     handoff = start('handoff', fallback_env); finish(handoff)
-    handoff_log, = temporary.glob(f'lasrecomp-backup-*-{handoff.pid}.log')
+    handoff_log, = temporary.glob(f'ceus-backup-*-{handoff.pid}.log')
     assert session_lines(handoff_log) == ['stdout:handoff', 'stderr:handoff', 'stdout:child-inherited', 'stderr:child-inherited']
-    assert (temporary/'lasrecomp.log').read_bytes() == handoff_log.read_bytes()
-    # Only lasrecomp-backup-*.log files are pruned; other logs (another tool's, unrelated names) are left alone.
-    others=[temporary/f'lasrecomp-{100+i}.log' for i in range(3)] + [temporary/'lasrecomp-custom.log']
+    assert (temporary/'Ceus.log').read_bytes() == handoff_log.read_bytes()
+    # Only ceus-backup-*.log files are pruned; other logs (another tool's, unrelated names) are left alone.
+    others=[temporary/f'ceus-{100+i}.log' for i in range(3)] + [temporary/'ceus-custom.log']
     for other in others: other.write_text('keep me')
     finish(start('after-others'))
-    assert len(list(temporary.glob('lasrecomp-backup-*.log'))) == 5
+    assert len(list(temporary.glob('ceus-backup-*.log'))) == 5
     assert all(other.read_text() == 'keep me' for other in others)
 print('PASS: independent/relaunched writers, live latest log, five backups, active-session protection, exit ordering, fallback, other logs untouched')

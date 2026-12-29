@@ -5,7 +5,7 @@ is needed.
 Extracts the overlay block from runtime/nvn/vulkan/device.c by its markers, compiles it with stubs that log the calls,
 and checks: no per-frame drain with the recorder on; the order the recorder gets (end the window's rendering, begin a
 rendering of secondary command buffers on the same image, execute); a slot's pool reset only after the GPU finished the
-submission that executed it; a second overlay in one frame, the recorder off and LARECOMP_VK_OVERLAY_DIRECT=1 record
+submission that executed it; a second overlay in one frame, the recorder off and CEUS_VK_OVERLAY_DIRECT=1 record
 into the window image's command buffer after a drain, inline draws in a rendering of their own.
 """
 import argparse
@@ -133,7 +133,7 @@ static const char *overlay(void) {  // menu_render: ImGui records into what it i
 int main(int argc, char **argv) {
     (void)argc;
     recorder_on = strcmp(argv[1], "off") != 0;
-    if (!strcmp(argv[1], "direct")) setenv("LARECOMP_VK_OVERLAY_DIRECT", "1", 1);
+    if (!strcmp(argv[1], "direct")) setenv("CEUS_VK_OVERLAY_DIRECT", "1", 1);
     if (!recorder_on || !strcmp(argv[1], "direct")) {
         for (int f = 0; f < 6; f++) {
             frame_begin();
@@ -190,8 +190,8 @@ with tempfile.TemporaryDirectory(prefix='vulkan-overlay-', dir=build) as directo
     exe = temp / ('overlay.exe' if os.name == 'nt' else 'overlay')
     subprocess.run(shlex.split(os.environ.get('CC', 'clang')) + ['-std=gnu11', '-O1', '-Wall', str(cfile), '-o', str(exe)], check=True)
     for mode in ('on', 'off', 'direct'):
-        env = {k: v for k, v in os.environ.items() if k != 'LARECOMP_VK_OVERLAY_DIRECT'}
+        env = {k: v for k, v in os.environ.items() if k != 'CEUS_VK_OVERLAY_DIRECT'}
         run = subprocess.run([str(exe), mode], env=env, capture_output=True, text=True, timeout=10)
         assert run.returncode == 0 and run.stdout == 'ok\n', (mode, run)
 print('PASS: overlay in a secondary command buffer with the recorder on (no drain), pool reuse after the GPU, '
-      'second overlay / recorder off / LARECOMP_VK_OVERLAY_DIRECT=1 into the window buffer after a drain')
+      'second overlay / recorder off / CEUS_VK_OVERLAY_DIRECT=1 into the window buffer after a drain')

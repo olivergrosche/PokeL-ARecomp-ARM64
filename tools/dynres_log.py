@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Summary of a Dynamic resolution run's log (tools/dynres_run.sh; Metal or Vulkan): render-scale changes, hitches
-(LARECOMP_LOG_HITCH_MS), fps and the factor, counted from the first warp on, hitches and fps away from the warps."""
+(CEUS_LOG_HITCH_MS), fps and the factor, counted from the first warp on, hitches and fps away from the warps."""
 import re
 import sys
 

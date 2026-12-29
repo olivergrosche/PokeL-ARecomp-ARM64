@@ -1,6 +1,6 @@
 // Pokémon Legends: Arceus's camera projection for a window that isn't 16:9 (the "Unlocked" aspect ratio), as a pure
-// function: runtime/hle/widescreen.c rt_pla_proj_aspect calls it from the patched projection builder
-// (tools/pla_patches.py), tools/test_widescreen_proj.c checks its math against the game's own builder.
+// function: runtime/hle/widescreen.c rt_ceus_proj_aspect calls it from the patched projection builder
+// (tools/ceus_patches.py), tools/test_widescreen_proj.c checks its math against the game's own builder.
 //
 // The game's builder (f_7002994d60, perspective cameras: [cam+0x230] == 0) makes P00 = cot(fovy / 2) / aspect and
 // P11 = cot(fovy / 2) from the camera's aspect field [cam+0x240] (the game stores 16/9 there) and its fovy [+0x23c].

@@ -2,7 +2,7 @@
 //
 // A seed lives in rando/<name>/: romfs/ (replacement game files), exefs/1.0.0.pchtxt (code/data patches),
 // settings.json, spoiler log, and save/ (this seed's own save slots). The active seed is chosen in the menu
-// (larecomp.ini `rando_seed`); switching reboots the game in place (runtime/main.c), which calls rando_boot.
+// (ceus.ini `rando_seed`); switching reboots the game in place (runtime/main.c), which calls rando_boot.
 //
 // Code patches: gen.py compiled every variant of every patched instruction in (tools/rando/patch_variants.json);
 // rando_word() tells the generated code which one the seed uses (0 = the original instruction).
@@ -105,7 +105,7 @@ static void load_pchtxt(const char *path) {
 
 static void init(void) {
     settings_load();
-    const char *seed = getenv("LARECOMP_RANDO_SEED") ? getenv("LARECOMP_RANDO_SEED") : g_settings.rando_seed;
+    const char *seed = getenv("CEUS_RANDO_SEED") ? getenv("CEUS_RANDO_SEED") : g_settings.rando_seed;
     if (!seed || !seed[0]) return;
     snprintf(g_seed_dir, sizeof g_seed_dir, "rando/%s", seed);
     struct stat sb;
@@ -147,12 +147,12 @@ void rando_boot(void) {
     pthread_mutex_unlock(&g_init_lock);
 }
 
-// Pick the seed for the next boot ("" = vanilla) and remember it (larecomp.ini); a choice made in the game wins over
-// LARECOMP_RANDO_SEED (test runs).
+// Pick the seed for the next boot ("" = vanilla) and remember it (ceus.ini); a choice made in the game wins over
+// CEUS_RANDO_SEED (test runs).
 void rando_select(const char *seed) {
     strlcpy(g_settings.rando_seed, seed ? seed : "", sizeof g_settings.rando_seed);
     settings_save();
-    unsetenv("LARECOMP_RANDO_SEED");
+    unsetenv("CEUS_RANDO_SEED");
 }
 
 uint32_t rando_word(uint64_t addr) {
@@ -174,7 +174,7 @@ bool rando_romfs_override(const char *path, char *out, size_t cap) {
 // Items page: hide the item explanation text in randomizer seeds (tools/patches.py ITEM_EXPLANATION_SITE); it
 // overlaps the inventory overlay's dungeon-key / trade rows and the player knows the items.
 int rt_hide_item_explanation(void) {
-    static int env = -1;  // LARECOMP_SHOW_ITEM_TEXT=1 keeps it
-    if (env < 0) env = getenv("LARECOMP_SHOW_ITEM_TEXT") != NULL;
+    static int env = -1;  // CEUS_SHOW_ITEM_TEXT=1 keeps it
+    if (env < 0) env = getenv("CEUS_SHOW_ITEM_TEXT") != NULL;
     return !env && rando_seed_dir() != NULL;
 }

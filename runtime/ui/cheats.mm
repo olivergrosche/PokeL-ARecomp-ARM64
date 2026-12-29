@@ -1,5 +1,5 @@
 // Cheats tab: toggles applied to the live save every frame while a save is loaded (layout: notes/save_format.md),
-// plus one-shot buttons. Settings persist in larecomp.ini (g_settings.cheat_*).
+// plus one-shot buttons. Settings persist in ceus.ini (g_settings.cheat_*).
 #include "../game_addresses.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -41,9 +41,9 @@ static void fill_ammo(uint32_t count_off, int item_bit, int up_bit, int base_cap
 // Once per presented frame (render thread), from save_editor_frame.
 extern "C" void cheats_frame(void) {
     if (!game_in_play()) return;
-    static int env = -1;  // LARECOMP_CHEATS=hearts,ammo,rupees: force on for tests (not saved)
+    static int env = -1;  // CEUS_CHEATS=hearts,ammo,rupees: force on for tests (not saved)
     if (env < 0) {
-        const char *e = getenv("LARECOMP_CHEATS");
+        const char *e = getenv("CEUS_CHEATS");
         env = e != NULL;
         if (e) {
             g_settings.cheat_hearts |= strstr(e, "hearts") != NULL;

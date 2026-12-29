@@ -1,6 +1,6 @@
 // Moving the data folder (runtime/paths.c rt_data_move / rt_data_use / rt_data_target), one step per run so a run can
 // be killed partway (tools/test_data_move.py drives it). Run from a folder without extracted/, with
-// LARECOMP_DATA_HOME=<scratch home>:
+// CEUS_DATA_HOME=<scratch home>:
 //   test_data_move root                     the data folder this start uses (finishes what a cut-off move left)
 //   test_data_move target <picked>          what the start screen would offer for that folder
 //   test_data_move move <to> [<step>]       move there; <step> (0 copy, 1 check, 2 remove the old): stall partway
@@ -18,6 +18,8 @@
 #include "platform.h"
 
 // (the platform file's crash handling, never reached here)
+uint64_t g_watch_lo;
+void rt_crash_dialog(const char *text, const char *log_path) { (void)text; (void)log_path; abort(); }
 void rt_crash_explain(char *out, size_t n, const char *log_path) { (void)log_path; if (n) out[0] = 0; }
 bool rt_fault_watch(uint64_t a, uint64_t pc) { (void)a, (void)pc; return false; }
 uint64_t g_fault_lr;  // (dispatch.c's: the platform handler stores the faulting link register here)

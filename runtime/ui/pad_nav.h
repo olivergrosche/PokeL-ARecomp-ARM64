@@ -1,4 +1,4 @@
-// Controller buttons into our ImGui menus (the in-game overlay runtime/ui/menu.mm, the start screen launcher.mm).
+// Controller buttons into our ImGui menus (the in-game overlay runtime/ui/menu.mm).
 // The menus read ImGuiKey_GamepadFaceDown as "confirm" and ImGuiKey_GamepadFaceRight as "back" (as ImGui's own
 // navigation does). Which physical button each one is: the Controls tab's "Confirm button" (g_settings.menu_confirm).
 // Game layout (default): the right button confirms and the bottom one goes back on every pad, as in the game.
