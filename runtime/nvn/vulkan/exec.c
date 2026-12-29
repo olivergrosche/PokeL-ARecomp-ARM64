@@ -5445,7 +5445,9 @@ static void xm_window(void) {
             if ((mp->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && b[i].budget > b[i].usage &&
                 b[i].budget - b[i].usage > room)
                 room = b[i].budget - b[i].usage;
-        if (room >= XM_BIG_MIN_FREE && g_vk.props.limits.maxStorageBufferRange >= ((uint64_t)XM_BIG_SIZE_MB << 20))
+        // (the shadow has no heap to fall back to: what lands outside the window is dropped, the character invisible -
+        // the big window whatever the budget says, on a tablet it is less than 8 GB)
+        if ((room >= XM_BIG_MIN_FREE || gmem_shadow) && g_vk.props.limits.maxStorageBufferRange >= ((uint64_t)XM_BIG_SIZE_MB << 20))
             xm_size = (uint64_t)XM_BIG_SIZE_MB << 20, xm_below = (uint64_t)XM_BIG_BELOW_MB << 20;
     }
     if (xm_size > g_vk.props.limits.maxStorageBufferRange)  // (a device that reports less than the spec's floor)
@@ -5480,6 +5482,24 @@ static bool xm_prepare(void) {
             if (lo > xfb_addr[b]) lo = 0;  // (wrapped below address 0)
             xm_lo = lo < gwin_base || !lo ? gwin_base : lo;
             LOG("[vk] transform feedback mirror at %llx (+%llu MB)\n", (unsigned long long)xm_lo, (unsigned long long)(xm_size >> 20));
+        }
+        if (gmem_shadow && !(xfb_addr[b] & 3) && xfb_size[b] < xm_size - xm_below && !xm_inside(xfb_addr[b], xfb_size[b])) {
+            // another scene's arena, out of the window's reach: move the window there (dropping it hides the characters).
+            // Once a second at most: what this frame wrote is lost, one frame of the skinned models
+            static uint64_t moved;
+            uint64_t now = vk_frame_counter();
+            if (!moved || now - moved >= 30) {
+                moved = now ? now : 1;
+                uint64_t lo = (xfb_addr[b] & ~0xFFFFFull) - xm_below;
+                if (lo > xfb_addr[b] || lo < gwin_base) lo = gwin_base;
+                static int nl;
+                if (nl++ < 16) LOG("[vk] transform feedback mirror moved: %llx -> %llx (buffer %llx+%llx)\n", (unsigned long long)xm_lo,
+                                   (unsigned long long)lo, (unsigned long long)xfb_addr[b], (unsigned long long)xfb_size[b]);
+                xm_lo = lo, xm_back_n = 0;
+                memset(xm_written, 0, (size_t)(xm_size / XM_CHUNK) * sizeof *xm_written);
+                b = -1;  // (the buffers before this one: checked against the new place)
+                continue;
+            }
         }
         if ((xfb_addr[b] & 3) || !xm_inside(xfb_addr[b], xfb_size[b])) return false;
         if (!GM_IN(xfb_addr[b], xfb_size[b])) {  // (also with the whole heap imported: the mirror may reach past its end)
