@@ -13,7 +13,11 @@
 
 #include <SDL3/SDL.h>
 
+#if defined(_WIN32) && defined(__aarch64__)
+#define REPORT_REPO "https://github.com/olivergrosche/PokeL-ARecomp-ARM64"  // (the unofficial ARM64 build: its reports go there)
+#else
 #define REPORT_REPO "https://github.com/Dittobyte/Ceus"
+#endif
 
 static bool copy_file(const char *from, const char *to) {
     FILE *in = fopen(from, "rb");

@@ -57,7 +57,8 @@ build/helper/ceusgen/ceusgen.exe --help | grep -q -- --guest-shift
 # 3. the LGPL FFmpeg for ARM64, the exe, zig with its ARM64 runtime
 "${E[@]}" bash tools/build_deps_windows.sh aarch64
 "${E[@]}" "${MK[@]}" $B/Ceus.exe
-! "$LLVM_MINGW/bin/llvm-nm" $B/Ceus.exe | grep -qE ' f_(10|70)[0-9a-f]{8}'  # (no game code inside)
+# (`if`, not `! ...`: set -e ignores a negated command's failure)
+if "$LLVM_MINGW/bin/llvm-nm" $B/Ceus.exe | grep -E ' f_(10|70)[0-9a-f]{8}'; then echo "dist-arm64: game code in Ceus.exe"; exit 1; fi
 FLAGS=$("${E[@]}" make -s --eval='pv: ; @echo $(strip $(filter-out -Iruntime,$(GENFLAGS)))' B=$B WINARCH=aarch64 \
     GUEST_SHIFT=$SHIFT GENOPT="$GENOPT" pv)
 "${E[@]}" ZIG_SLIM_FROM=build/zig-arm64 ZIG_SLIM_OUT=build/zig-slim-arm64 ZIG_SLIM_TARGET=aarch64-windows-gnu \
@@ -87,6 +88,11 @@ cp third_party/fonts/Baloo2/Baloo2-SemiBold.ttf "$D/"
 cp third_party/fonts/Baloo2/OFL.txt "$D/Baloo2-OFL.txt"
 cp README.md LICENSE "$D/"
 [ -d textures/prompts ] && mkdir -p "$D/textures" && cp -R textures/prompts "$D/textures/"
+# (not the prompts' romfs/ overlays: rebuilt archives of the game's own files. The icons drawn for Ceus, the PNGs, stay)
+rm -rf "$D"/textures/prompts/*/romfs
+if find "$D" -iname '*.gfpak' -o -iname '*.arc' -o -iname '*.bntx' -o -iname '*_lyt.bin' | grep .; then
+    echo "dist-arm64: game files in the release folder"; exit 1
+fi
 mkdir -p "$D/docs" && cp docs/XBOX-ATTACK-LAYOUT.md docs/android-gamehub.md "$D/docs/"
 # (the first run's settings: fullscreen - GameHub's window is the screen -, 30 fps and 1x, what a tablet's GPU keeps up with)
 sed -e 's/^fullscreen = .*/fullscreen = 1/' -e 's/^resolution = .*/resolution = 1x/' \
@@ -105,9 +111,13 @@ while [ ${#queue[@]} -gt 0 ]; do
         done
     done
 done
-! ls "$D" | grep -iE 'x264|x265|xvid|postproc'  # (no GPL codec libraries in the release)
+if ls "$D" | grep -iE 'x264|x265|xvid|postproc'; then echo "dist-arm64: GPL codec libraries"; exit 1; fi
 du -sh "$D"
 if [ "${ZIP:-0}" = 1 ] || [ "${1:-}" = zip ]; then
+    # (never the player's files: the PC setup run inside this folder leaves them there)
+    for f in extracted gamefiles save cache logs ceus.ini larecomp.ini; do
+        [ ! -e "$D/$f" ] || { echo "dist-arm64: $D/$f doesn't belong in the zip"; exit 1; }
+    done
     (cd build/dist-arm64 && /c/Windows/System32/tar.exe -a -cf Ceus-windows-arm64.zip "Ceus")
     ls -la build/dist-arm64/Ceus-windows-arm64.zip
 fi
